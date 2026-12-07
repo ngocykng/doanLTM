@@ -1,6 +1,8 @@
 using System.Collections.ObjectModel;
+using System.Net.Http;
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Threading;
 using EnglishFlashcard3D.Models;
 using EnglishFlashcard3D.Services;
 
@@ -10,6 +12,11 @@ public class MainViewModel : BaseViewModel
 {
     private readonly ApiClientService _apiClient;
     private readonly AudioService _mediaAudioService = new();
+    private readonly DispatcherTimer _serverHealthTimer;
+    private bool _isCheckingServer;
+    private bool _serverMonitorClosed;
+    private App? _app;
+    private string _serverUnavailableMessage = string.Empty;
     private string _email = string.Empty;
     private string _password = string.Empty;
     private string _registerName = string.Empty;
@@ -106,6 +113,13 @@ public class MainViewModel : BaseViewModel
     public MainViewModel()
     {
         _apiClient = new ApiClientService();
+        _serverHealthTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        _serverHealthTimer.Tick += async (_, _) => await CheckServerAvailabilityAsync();
+        _app = Application.Current as App;
+        if (_app is not null)
+            _app.ServerWindowClosed += OnServerWindowClosed;
+        _serverHealthTimer.Start();
+        _ = CheckServerAvailabilityAsync();
 
         FlashcardSession = new Flashcard3DViewModel(new List<EnglishFlashcard>());
         FlashcardSession.CardMarkedMastered += OnCardMarkedMastered;
@@ -395,6 +409,49 @@ public class MainViewModel : BaseViewModel
     {
         get => _statusMessage;
         set => SetField(ref _statusMessage, value);
+    }
+
+    public string ServerUnavailableMessage
+    {
+        get => _serverUnavailableMessage;
+        private set => SetField(ref _serverUnavailableMessage, value);
+    }
+
+    public void StopServerAvailabilityMonitoring()
+    {
+        _serverHealthTimer.Stop();
+        if (_app is not null)
+            _app.ServerWindowClosed -= OnServerWindowClosed;
+    }
+
+    private void OnServerWindowClosed(object? sender, EventArgs e)
+    {
+        _serverMonitorClosed = true;
+        ServerUnavailableMessage = "LỖI: Server chưa được bật. Đã đóng cửa sổ Server; hãy khởi động lại ứng dụng.";
+    }
+
+    private async Task CheckServerAvailabilityAsync()
+    {
+        if (_serverMonitorClosed || _isCheckingServer) return;
+        _isCheckingServer = true;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        try
+        {
+            var isAvailable = await _apiClient.IsServerAvailableAsync(timeout.Token);
+            ServerUnavailableMessage = isAvailable ? string.Empty : "LỖI: Server chưa được bật hoặc đã bị tắt.";
+        }
+        catch (HttpRequestException)
+        {
+            ServerUnavailableMessage = "LỖI: Server chưa được bật hoặc đã bị tắt.";
+        }
+        catch (TaskCanceledException)
+        {
+            ServerUnavailableMessage = "LỖI: Server chưa phản hồi. Vui lòng kiểm tra cửa sổ Server.";
+        }
+        finally
+        {
+            _isCheckingServer = false;
+        }
     }
 
     public bool IsBusy

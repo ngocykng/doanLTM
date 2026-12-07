@@ -122,6 +122,12 @@ public sealed class MySqlPersistence
                     using (var addTopicOwner = new MySqlCommand("ALTER TABLE topics ADD COLUMN owner_user_id VARCHAR(64) NULL", connection))
                         addTopicOwner.ExecuteNonQuery();
             }
+            using (var checkApiLogIp = new MySqlCommand("SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='api_logs' AND COLUMN_NAME='client_ip'", connection))
+            {
+                if (Convert.ToInt32(checkApiLogIp.ExecuteScalar()) == 0)
+                    using (var addApiLogIp = new MySqlCommand("ALTER TABLE api_logs ADD COLUMN client_ip VARCHAR(64) NULL", connection))
+                        addApiLogIp.ExecuteNonQuery();
+            }
             var loaded = new DatabaseSchema
             {
                 Users = ReadRows<User>(connection, "users"),
@@ -212,21 +218,18 @@ public sealed class MySqlPersistence
     public void InsertApiLog(ApiLog log)
     {
         if (_isTesting) return;
-        try
-        {
-            using var connection = new MySqlConnection(_connectionString);
-            connection.Open();
-            var columns = BuildRowColumns("api_logs", log);
-            var names = columns.Keys.ToList();
-            var parameters = names.Select((_, i) => $"@p{i}").ToList();
-            using var insert = new MySqlCommand(
-                $"INSERT IGNORE INTO `api_logs` ({string.Join(",", names.Select(n => $"`{n}`"))}) VALUES ({string.Join(",", parameters)})",
-                connection);
-            for (var i = 0; i < names.Count; i++)
-                insert.Parameters.AddWithValue(parameters[i], columns[names[i]] ?? DBNull.Value);
-            insert.ExecuteNonQuery();
-        }
-        catch { }
+
+        using var connection = new MySqlConnection(_connectionString);
+        connection.Open();
+        var columns = BuildRowColumns("api_logs", log);
+        var names = columns.Keys.ToList();
+        var parameters = names.Select((_, i) => $"@p{i}").ToList();
+        using var insert = new MySqlCommand(
+            $"INSERT IGNORE INTO `api_logs` ({string.Join(",", names.Select(n => $"`{n}`"))}) VALUES ({string.Join(",", parameters)})",
+            connection);
+        for (var i = 0; i < names.Count; i++)
+            insert.Parameters.AddWithValue(parameters[i], columns[names[i]] ?? DBNull.Value);
+        insert.ExecuteNonQuery();
     }
 
     private List<T> ReadRows<T>(MySqlConnection connection, string table, Action<Dictionary<string, object?>>? transform = null)

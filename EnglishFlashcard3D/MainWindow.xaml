@@ -338,5 +338,23 @@
                 </StackPanel>
             </Border>
         </Grid>
+
+        <Border Panel.ZIndex="10" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="12"
+                Background="#FDECEC" BorderBrush="#D92D20" BorderThickness="1" CornerRadius="8" Padding="14,8"
+                IsHitTestVisible="False"
+                Visibility="{Binding ServerUnavailableMessage, Converter={StaticResource HasValueToVisibilityConverter}}">
+            <TextBlock Text="{Binding ServerUnavailableMessage}" Foreground="#B42318" FontWeight="Bold"/>
+        </Border>
+
+        <Grid Panel.ZIndex="20" Background="#BFFFFFFF"
+              Visibility="{Binding ServerUnavailableMessage, Converter={StaticResource HasValueToVisibilityConverter}}">
+            <Border HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="520" Margin="24"
+                    Background="White" BorderBrush="#D92D20" BorderThickness="2" CornerRadius="14" Padding="28">
+                <StackPanel>
+                    <TextBlock Text="SERVER ĐÃ TẮT" FontSize="22" FontWeight="ExtraBold" Foreground="#B42318" HorizontalAlignment="Center"/>
+                    <TextBlock Text="{Binding ServerUnavailableMessage}" Margin="0,12,0,0" TextWrapping="Wrap" TextAlignment="Center" Foreground="#344054"/>
+                </StackPanel>
+            </Border>
+        </Grid>
     </Grid>
 </Window>

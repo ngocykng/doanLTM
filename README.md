@@ -43,25 +43,19 @@ cd doanLTM
 
 ## Chạy project
 
-### 1. Chạy API
+Khi khởi động ứng dụng WPF từ mã nguồn, giao diện client và cửa sổ giám sát server sẽ mở cùng lúc; API được app khởi động tự động. Đóng cửa sổ server sẽ dừng tiến trình API, và client sẽ hiển thị lỗi server chưa được bật. Cửa sổ server hiển thị trạng thái API, địa chỉ cấu hình và IP của các client đã gửi yêu cầu. API yêu cầu kết nối MySQL từ `.env`; nếu MySQL không khả dụng, API sẽ dừng thay vì lưu dữ liệu mới vào JSON. Nếu database MySQL rỗng, dữ liệu cũ trong `vocab_database.json` được nhập vào MySQL một lần. Nếu chạy bản client đã publish riêng, cần triển khai/chạy API riêng.
 
-Mở terminal thứ nhất tại thư mục gốc project:
+### Chạy ứng dụng desktop
 
-```powershell
-dotnet run --project BilingualVocabApi/BilingualVocabApi.csproj
-```
-
-API mặc định chạy tại `http://localhost:5046`. Mở `http://localhost:5046/api/health` để xem trạng thái.
-
-### 2. Chạy ứng dụng desktop
-
-Giữ API đang chạy. Mở terminal thứ hai tại thư mục gốc:
+Từ thư mục gốc, chạy:
 
 ```powershell
 dotnet run --project EnglishFlashcard3D/EnglishFlashcard3D.csproj
 ```
 
-Ứng dụng WPF hiện chỉ chạy trên Windows.
+Khi chạy từ mã nguồn, ứng dụng tự khởi động API tại `http://localhost:5046` cùng hai cửa sổ client/server. Đóng cửa sổ server sẽ dừng API; client phát hiện trong khoảng 2 giây và hiển thị thông báo lỗi. Không chạy API riêng trên cùng cổng trước khi mở ứng dụng.
+
+Ứng dụng WPF hiện chỉ chạy trên Windows. Để chạy API độc lập, dùng `dotnet run --project BilingualVocabApi/BilingualVocabApi.csproj`; API mặc định chạy tại `http://localhost:5046`.
 
 Có thể mở solution `LTM.slnx` bằng Visual Studio 2022 có hỗ trợ .NET để chạy hoặc debug từng project.
 

@@ -551,13 +551,26 @@ public class ApiAiConfig
 }
 public class ApiLogItem
 {
+    [JsonPropertyName("id")] public string Id { get; set; } = "";
     [JsonPropertyName("timestamp")] public string Timestamp { get; set; } = "";
     [JsonPropertyName("method")] public string Method { get; set; } = "";
     [JsonPropertyName("endpoint")] public string Endpoint { get; set; } = "";
     [JsonPropertyName("status")] public int Status { get; set; }
     [JsonPropertyName("duration_ms")] public int Duration_Ms { get; set; }
+    [JsonPropertyName("client_ip")] public string Client_Ip { get; set; } = "";
 }
 public class LogsResponse { [JsonPropertyName("logs")] public List<ApiLogItem> Logs { get; set; } = new(); }
+public class ServerMonitorResponse
+{
+    [JsonPropertyName("status")] public string Status { get; set; } = "offline";
+    [JsonPropertyName("logs")] public List<ApiLogItem> Logs { get; set; } = new();
+}
+public class ServerMonitorEvent
+{
+    [JsonPropertyName("type")] public string Type { get; set; } = "";
+    [JsonPropertyName("logs")] public List<ApiLogItem>? Logs { get; set; }
+    [JsonPropertyName("log")] public ApiLogItem? Log { get; set; }
+}
 
 public class ApiConsultation
 {

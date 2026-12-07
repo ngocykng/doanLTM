@@ -22,6 +22,7 @@ public partial class MainWindow : Window
             }
         };
         DataContext = vm;
+        Closed += (_, _) => vm.StopServerAvailabilityMonitoring();
     }
 
     private void AuthPasswordBox_OnPasswordChanged(object sender, System.Windows.RoutedEventArgs e)
