@@ -23,16 +23,36 @@ public class JsonDatabase
         _dbPath = Path.Combine(env.ContentRootPath, "vocab_database.json");
         _mysql = new MySqlPersistence(configuration, env);
         _logger = logger;
-        _data = Load();
-        if (_mysql.TryLoad(out var mysqlData, out var error) && mysqlData is not null)
+        var mysqlAvailable = _mysql.TryLoad(out var mysqlData, out var error) && mysqlData is not null;
+        var jsonOnlyMode = env.IsEnvironment("Testing")
+            || string.Equals(Environment.GetEnvironmentVariable("DISABLE_MYSQL"), "true", StringComparison.OrdinalIgnoreCase);
+
+        if (mysqlAvailable)
         {
-            var hasData = mysqlData.Users.Count + mysqlData.Topics.Count + mysqlData.Vocab_Cards.Count + mysqlData.Assignments.Count > 0;
-            if (hasData) _data = mysqlData;
-            else _mysql.Save(_data);
             StorageMode = "MySQL";
+            if (HasStoredData(mysqlData!))
+            {
+                _data = mysqlData!;
+            }
+            else
+            {
+                _data = Load();
+                if (HasStoredData(_data))
+                    _logger.LogInformation("Importing existing JSON data into the empty MySQL database.");
+                _mysql.Save(_data);
+            }
             _logger.LogInformation("Database storage: MySQL.");
         }
-        else _logger.LogWarning("MySQL unavailable; using local JSON storage. {Reason}", error);
+        else if (jsonOnlyMode)
+        {
+            _data = Load();
+            _logger.LogInformation("Database storage: isolated JSON for testing.");
+        }
+        else
+        {
+            throw new InvalidOperationException($"MySQL is required but unavailable. API startup stopped to prevent writing data to JSON. {error}");
+        }
+
         EnsureFixedAdmin();
         EnsureLegacyTopicOwners();
     }
@@ -122,14 +142,21 @@ public class JsonDatabase
 
     private void Save(params string[] changedTables)
     {
-        var text = JsonSerializer.Serialize(_data, _jsonOptions);
-        File.WriteAllText(_dbPath, text);
         if (StorageMode == "MySQL")
         {
             if (changedTables.Length == 0) _mysql.Save(_data);
             else _mysql.SaveTables(_data, changedTables);
+            return;
         }
+
+        if (StorageMode == "JSON")
+            File.WriteAllText(_dbPath, JsonSerializer.Serialize(_data, _jsonOptions));
     }
+
+    private static bool HasStoredData(DatabaseSchema data) =>
+        data.Users.Count + data.Topics.Count + data.Vocab_Cards.Count + data.Video_Sessions.Count
+        + data.Video_Words.Count + data.Assignments.Count + data.Submissions.Count
+        + data.Consultations.Count + data.Api_Logs.Count > 0;
 
     public DatabaseSchema Snapshot() => _data;
 
@@ -656,7 +683,8 @@ public class JsonDatabase
             _data.Api_Logs.Insert(0, log);
             trimNeeded = _data.Api_Logs.Count > 500;
             if (trimNeeded) _data.Api_Logs = _data.Api_Logs.Take(500).ToList();
-            File.WriteAllText(_dbPath, JsonSerializer.Serialize(_data, _jsonOptions));
+            if (StorageMode == "JSON")
+                File.WriteAllText(_dbPath, JsonSerializer.Serialize(_data, _jsonOptions));
         }
 
         if (StorageMode == "MySQL")

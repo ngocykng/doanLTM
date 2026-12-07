@@ -162,5 +162,6 @@ CREATE TABLE IF NOT EXISTS api_logs (
     status INT NOT NULL,
     duration_ms INT NOT NULL,
     user_email VARCHAR(255) NULL,
+    client_ip VARCHAR(64) NULL,
     tokens_used INT NOT NULL DEFAULT 0
 );

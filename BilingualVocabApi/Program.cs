@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net;
 using System.Text.Json;
 using BilingualVocabApi.Models;
 using BilingualVocabApi.Services;
@@ -37,6 +38,7 @@ builder.Services.ConfigureHttpJsonOptions(options =>
 });
 
 builder.Services.AddSingleton<JsonDatabase>();
+builder.Services.AddSingleton<ServerLogEventHub>();
 builder.Services.AddSingleton<AiFallbackService>();
 builder.Services.AddSingleton<TokenService>();
 
@@ -54,6 +56,9 @@ app.Use(async (context, next) =>
     var path = context.Request.Path.Value ?? string.Empty;
     if (!path.StartsWith("/api", StringComparison.OrdinalIgnoreCase)
         || path.Equals("/api/admin/api-logs", StringComparison.OrdinalIgnoreCase)
+        || path.Equals("/api/server/monitor", StringComparison.OrdinalIgnoreCase)
+        || path.Equals("/api/server/events", StringComparison.OrdinalIgnoreCase)
+        || path.Equals("/api/server/shutdown", StringComparison.OrdinalIgnoreCase)
         || path.Equals("/api/health", StringComparison.OrdinalIgnoreCase))
     {
         await next();
@@ -66,7 +71,7 @@ app.Use(async (context, next) =>
 
     var db = context.RequestServices.GetRequiredService<JsonDatabase>();
     var authHeader = context.Request.Headers["x-user-email"].ToString();
-    db.AddApiLog(new ApiLog
+    var log = new ApiLog
     {
         Id = $"log-{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}-{Guid.NewGuid():N}"[..24],
         Timestamp = DateTime.UtcNow.ToString("O"),
@@ -74,8 +79,11 @@ app.Use(async (context, next) =>
         Method = context.Request.Method,
         Status = context.Response.StatusCode,
         Duration_Ms = (int)sw.ElapsedMilliseconds,
-        User_Email = string.IsNullOrWhiteSpace(authHeader) ? null : authHeader
-    });
+        User_Email = string.IsNullOrWhiteSpace(authHeader) ? null : authHeader,
+        Client_Ip = context.Connection.RemoteIpAddress?.ToString() ?? "unknown"
+    };
+    db.AddApiLog(log);
+    context.RequestServices.GetRequiredService<ServerLogEventHub>().Publish(log);
 });
 
 app.MapGet("/", (JsonDatabase db) => Results.Json(new
@@ -88,6 +96,58 @@ app.MapGet("/", (JsonDatabase db) => Results.Json(new
 }));
 
 app.MapGet("/api/health", (JsonDatabase db) => Results.Json(new { status = "ok", service = "bilingual-vocab-api-csharp", database = db.StorageMode, time = DateTime.UtcNow }));
+app.MapGet("/api/server/monitor", (HttpContext context, JsonDatabase db) =>
+{
+    var remoteIp = context.Connection.RemoteIpAddress;
+    if (context.Request.Headers.ContainsKey("Origin")
+        || remoteIp is null
+        || !IPAddress.IsLoopback(remoteIp))
+        return Results.StatusCode(StatusCodes.Status403Forbidden);
+
+    return Results.Json(new { status = "online", logs = db.GetApiLogs(100) });
+});
+app.MapGet("/api/server/events", async (HttpContext context, JsonDatabase db, ServerLogEventHub eventHub) =>
+{
+    var remoteIp = context.Connection.RemoteIpAddress;
+    if (context.Request.Headers.ContainsKey("Origin")
+        || remoteIp is null
+        || !IPAddress.IsLoopback(remoteIp))
+        return Results.StatusCode(StatusCodes.Status403Forbidden);
+
+    context.Response.Headers.ContentType = "text/event-stream";
+    context.Response.Headers.CacheControl = "no-cache, no-store";
+    context.Response.Headers.Connection = "keep-alive";
+
+    using var subscription = eventHub.Subscribe();
+    var jsonOptions = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
+    var initialEvent = JsonSerializer.Serialize(new { type = "snapshot", logs = db.GetApiLogs(100) }, jsonOptions);
+    await context.Response.WriteAsync($"data: {initialEvent}\n\n", context.RequestAborted);
+    await context.Response.Body.FlushAsync(context.RequestAborted);
+
+    await foreach (var log in subscription.Reader.ReadAllAsync(context.RequestAborted))
+    {
+        var logEvent = JsonSerializer.Serialize(new { type = "log", log }, jsonOptions);
+        await context.Response.WriteAsync($"data: {logEvent}\n\n", context.RequestAborted);
+        await context.Response.Body.FlushAsync(context.RequestAborted);
+    }
+
+    return Results.Empty;
+});
+app.MapPost("/api/server/shutdown", (HttpContext context, IHostApplicationLifetime lifetime) =>
+{
+    var remoteIp = context.Connection.RemoteIpAddress;
+    if (context.Request.Headers.ContainsKey("Origin")
+        || remoteIp is null
+        || !IPAddress.IsLoopback(remoteIp))
+        return Results.StatusCode(StatusCodes.Status403Forbidden);
+
+    _ = Task.Run(async () =>
+    {
+        await Task.Delay(250);
+        lifetime.StopApplication();
+    });
+    return Results.Accepted();
+});
 
 app.MapPost("/api/auth/login", (JsonDatabase db, TokenService tokens, JsonElement body) =>
 {

@@ -490,6 +490,65 @@ public class ApiClientService
         return (await _httpClient.PutAsync("api/admin/ai-config", content)).IsSuccessStatusCode;
     }
     public async Task<List<ApiLogItem>> GetApiLogsAsync() => JsonSerializer.Deserialize<LogsResponse>(await _httpClient.GetStringAsync("api/admin/api-logs?limit=100"), JsonOptions)?.Logs ?? new();
+    public async Task<ServerMonitorResponse> GetServerMonitorAsync()
+    {
+        var address = new UriBuilder(_httpClient.BaseAddress ?? new Uri(ResolveBaseUrl()))
+        {
+            Host = "127.0.0.1"
+        };
+        var json = await _httpClient.GetStringAsync(new Uri(address.Uri, "api/server/monitor"));
+        return JsonSerializer.Deserialize<ServerMonitorResponse>(json, JsonOptions)
+            ?? throw new JsonException("Server không trả về dữ liệu giám sát hợp lệ.");
+    }
+    public async Task StreamServerEventsAsync(Action<ServerMonitorEvent> onEvent, CancellationToken cancellationToken)
+    {
+        var address = new UriBuilder(_httpClient.BaseAddress ?? new Uri(ResolveBaseUrl()))
+        {
+            Host = "127.0.0.1"
+        };
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(address.Uri, "api/server/events"));
+        request.Headers.Accept.ParseAdd("text/event-stream");
+        using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+        using var reader = new StreamReader(stream);
+        var eventData = new StringBuilder();
+
+        while (await reader.ReadLineAsync(cancellationToken) is { } line)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (line.Length == 0)
+            {
+                if (eventData.Length > 0)
+                {
+                    var message = JsonSerializer.Deserialize<ServerMonitorEvent>(eventData.ToString(), JsonOptions)
+                        ?? throw new JsonException("Server không gửi sự kiện giám sát hợp lệ.");
+                    onEvent(message);
+                    eventData.Clear();
+                }
+                continue;
+            }
+
+            if (line.StartsWith("data:", StringComparison.Ordinal))
+                eventData.Append(line.AsSpan(5).TrimStart());
+        }
+    }
+    public async Task<bool> IsServerAvailableAsync(CancellationToken cancellationToken = default)
+    {
+        using var response = await _httpClient.GetAsync("api/health", cancellationToken);
+        return response.IsSuccessStatusCode;
+    }
+    public async Task StopServerAsync()
+    {
+        var address = new UriBuilder(_httpClient.BaseAddress ?? new Uri(ResolveBaseUrl()))
+        {
+            Host = "127.0.0.1"
+        };
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(address.Uri, "api/server/shutdown"));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        using var response = await _httpClient.SendAsync(request, timeout.Token);
+        response.EnsureSuccessStatusCode();
+    }
     public async Task<List<ApiTopic>> GetCurriculumAsync() => JsonSerializer.Deserialize<TopicsResponse>(await _httpClient.GetStringAsync("api/admin/dau-curriculum"), JsonOptions)?.Topics ?? new();
     public async Task<bool> UpdateCurriculumAsync(List<ApiTopic> topics)
     {

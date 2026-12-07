@@ -338,5 +338,6 @@ public class ApiLog
     public int Status { get; set; }
     public int Duration_Ms { get; set; }
     public string? User_Email { get; set; }
+    public string? Client_Ip { get; set; }
     public int Tokens_Used { get; set; }
 }
