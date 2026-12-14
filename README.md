@@ -20,43 +20,95 @@ Server TCP hỗ trợ đăng nhập và đăng ký tài khoản sinh viên bằn
 
 Tên chủ đề không được trùng trong cùng tài khoản (không phân biệt chữ hoa/thường).
 
-## Yêu cầu
+## Cấu trúc dự án
+
+Repository gồm hai ứng dụng chạy độc lập, giao tiếp với nhau qua TCP socket:
+
+```text
+doanLTM/
+├── BilingualVocabApi/                 # Server TCP standalone (.NET 10)
+│   ├── Models/                        # Domain models và cấu trúc lưu trữ
+│   ├── Services/
+│   │   ├── TcpSocketServer.cs         # Lắng nghe TCP, xác thực và dispatch operations
+│   │   ├── JsonDatabase.cs            # Nghiệp vụ dữ liệu và chọn storage
+│   │   ├── MySqlPersistence.cs        # Kết nối MySQL/schema
+│   │   ├── GeminiGenerationService.cs # Sinh flashcard/đề bằng Gemini, fallback Groq
+│   │   └── TokenService.cs            # Token đăng nhập
+│   ├── mysql_schema.sql               # Khởi tạo bảng MySQL
+│   ├── appsettings.json               # Địa chỉ bind và cổng TCP
+│   └── BilingualVocabApi.csproj
+├── EnglishFlashcard3D/                # Ứng dụng desktop WPF (.NET 8, Windows)
+│   ├── Models/                        # Models và DTO giao tiếp
+│   ├── Services/                      # TCP client, âm thanh và học lặp lại
+│   ├── ViewModels/                    # Trạng thái và logic giao diện
+│   ├── Views/                         # Giao diện Student, Expert, Admin
+│   ├── appsettings.json               # IP/cổng server TCP mà desktop kết nối
+│   └── EnglishFlashcard3D.csproj
+├── .env.example                       # Mẫu cấu hình; sao chép thành .env
+├── LTM.slnx                           # Solution Visual Studio
+└── README.md
+```
+
+Các thao tác desktop–server chỉ dùng TCP (JSON có tiền tố độ dài), không có HTTP API hay microservice. Server cần Internet chỉ khi gọi nhà cung cấp AI qua HTTPS. Dữ liệu production được lưu trong MySQL; chế độ JSON chỉ dành cho kiểm thử.
+
+## Yêu cầu cài đặt
 
 - Windows 10/11.
 - Git.
-- .NET SDK 10 để chạy server TCP.
-- .NET SDK 8 để chạy ứng dụng WPF.
+- .NET SDK 8 và .NET SDK 10 (kiểm tra bằng `dotnet --list-sdks`). WPF cần Windows Desktop Runtime tương ứng để chạy ngoài môi trường SDK/Visual Studio.
+- MySQL Server đang chạy; tài khoản cấu hình cần quyền tạo database/bảng. Schema được server khởi tạo tự động.
+- Khóa Gemini và/hoặc Groq nếu cần chức năng sinh nội dung AI.
 
 ## Clone project
 
-Mở PowerShell hoặc Terminal:
+Mở PowerShell và clone nhánh chính:
 
 ```powershell
-git clone https://github.com/ngocykng/doanLTM.git
-cd doanLTM
+git clone --branch main https://github.com/ngocykng/doanLTM.git
+Set-Location doanLTM
 ```
+
+Nếu đã clone repository trước đó, cập nhật mã nguồn bằng `git switch main` rồi `git pull origin main`.
+
+## Cấu hình server
+
+Tạo file `.env` từ mẫu ở thư mục gốc repository:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Mở `.env`, điền thông tin MySQL thực tế (`DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`) và ít nhất một khóa AI (`GEMINI_API_KEY` hoặc `GROQ_API_KEY`). Có thể đặt `GEMINI_MODEL`/`GROQ_MODEL`; model Groq mặc định là `openai/gpt-oss-120b`. Không commit/chia sẻ `.env` hay khóa API.
+
+Nếu chỉ muốn chạy thử không cần MySQL, đặt `DISABLE_MYSQL=true` trong `.env`; server sẽ dùng `BilingualVocabApi/vocab_database.json`. Đây là chế độ thử nghiệm cục bộ, không dùng thay cho database production.
 
 ## Chạy project
 
-Backend chạy TCP standalone, độc lập với ứng dụng WPF. Trong Visual Studio, chọn project server `BilingualVocabApi`, chọn profile `tcp` trên thanh công cụ rồi bấm Start (không mở trình duyệt). Có thể chạy tương đương từ thư mục gốc bằng:
+### 1. Khởi động server TCP
+
+Đảm bảo MySQL đang chạy và `.env` đã cấu hình. Mở terminal thứ nhất tại thư mục gốc repository:
 
 ```powershell
-dotnet run --project BilingualVocabApi/BilingualVocabApi.csproj
+dotnet run --project .\BilingualVocabApi\BilingualVocabApi.csproj
 ```
 
-Server mặc định bind `0.0.0.0:5050`; có thể đổi `TcpServerHost`/`TcpServerPort` trong `BilingualVocabApi/appsettings.json`. Gói tin client-server là JSON UTF-8 có tiền tố độ dài 4 byte big-endian (tối đa 1 MiB), gồm `operation`, `token` và `payload`. TCP hỗ trợ giám sát, đăng nhập/đăng ký, quản lý flashcard và sinh đề/flashcard. Khi cần sinh nội dung, server gọi Gemini qua HTTPS và tự chuyển sang Groq khi Gemini quá tải/lỗi tạm thời; WPF không gọi AI provider trực tiếp. Cấu hình `GEMINI_API_KEY`/`GEMINI_MODEL` và `GROQ_API_KEY`/`GROQ_MODEL` trong `.env` trên máy server rồi khởi động lại server. Có thể chỉ cấu hình Groq để dùng riêng provider này. Không commit hoặc chia sẻ khóa API. MySQL vẫn cần cấu hình trong `.env` (chỉ dùng JSON trong môi trường kiểm thử với `DISABLE_MYSQL=true`). TCP không mã hóa dữ liệu, nên chỉ thử trên mạng tin cậy.
+Server mặc định bind `0.0.0.0:5050`. Trong Visual Studio, mở `LTM.slnx`, chọn project `BilingualVocabApi` và profile `tcp` để chạy server (không mở trình duyệt).
 
-### Chạy ứng dụng desktop
+### 2. Khởi động ứng dụng desktop
 
-Khởi động server TCP ở terminal riêng bằng lệnh trên, sau đó chạy client từ thư mục gốc:
+Giữ server đang chạy, mở terminal thứ hai tại thư mục gốc:
 
 ```powershell
-dotnet run --project EnglishFlashcard3D/EnglishFlashcard3D.csproj
+dotnet run --project .\EnglishFlashcard3D\EnglishFlashcard3D.csproj
 ```
 
-WPF không tự khởi động hoặc dừng server. Client TCP mặc định kết nối `127.0.0.1:5050`. Để kết nối từ máy khác, đặt `TcpServerHost` của server thành `0.0.0.0`, đặt `TcpServerHost` trong `EnglishFlashcard3D/appsettings.json` thành IPv4 LAN của máy server, rồi cho phép cổng TCP 5050 qua firewall. Các phân hệ chưa được migrate sẽ báo chưa hỗ trợ TCP. Ứng dụng WPF chỉ chạy trên Windows.
+Client mặc định kết nối `127.0.0.1:5050`. Đăng nhập hoặc đăng ký tài khoản trong ứng dụng. WPF không tự khởi động/dừng server.
 
-Có thể mở solution `LTM.slnx` bằng Visual Studio 2022 có hỗ trợ .NET để chạy hoặc debug từng project. Giao tiếp giữa desktop và server sử dụng TCP socket; server không mở HTTP/HTTPS listener hay Web API. Riêng tác vụ AI, server chủ động gọi HTTPS tới Gemini hoặc Groq khi người dùng yêu cầu sinh nội dung.
+Để chạy từng project trong Visual Studio, mở `LTM.slnx`, chọn project cần chạy và bấm **Start**. Có thể build riêng bằng `dotnet build .\BilingualVocabApi\BilingualVocabApi.csproj` hoặc `dotnet build .\EnglishFlashcard3D\EnglishFlashcard3D.csproj`.
+
+Gói tin client-server là JSON UTF-8 có tiền tố độ dài 4 byte big-endian (tối đa 1 MiB), gồm `operation`, `token` và `payload`. TCP hỗ trợ giám sát, đăng nhập/đăng ký, quản lý flashcard, bài tập và khảo thí. Server không mở HTTP/HTTPS listener hay Web API; riêng tác vụ AI, server chủ động gọi HTTPS tới Gemini hoặc Groq.
+
+Để kết nối client từ máy khác, đặt `TcpServerHost` server thành `0.0.0.0`, đặt `TcpServerHost` trong `EnglishFlashcard3D\appsettings.json` thành IPv4 LAN của máy server, rồi cho phép cổng TCP 5050 qua firewall. TCP không mã hóa dữ liệu, nên chỉ kết nối qua mạng tin cậy.
 
 ### AI generation providers
 
