@@ -93,20 +93,35 @@
                             </DockPanel>
 
                             <StackPanel Visibility="{Binding SelectedSubmission.Show_Answers, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                <TextBlock Text="ĐÁP ÁN ĐÚNG VÀ CÂU TRẢ LỜI CỦA BẠN" Foreground="#58A700" FontWeight="ExtraBold" FontSize="12" Margin="0,0,0,6"/>
                                 <ItemsControl ItemsSource="{Binding SelectedSubmission.Exam_Answers}">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
-                                            <Border Background="#FFFFFF" BorderBrush="#E5E5E5" BorderThickness="1.5" CornerRadius="10" Padding="10,6" Margin="0,3">
-                                                <DockPanel>
-                                                    <TextBlock Text="{Binding Question_Number, StringFormat='Câu {0}: '}" FontWeight="ExtraBold" Foreground="#1899D6"/>
-                                                    <TextBlock Text="{Binding Earned_Points, StringFormat='+{0:F1}đ'}" Foreground="#58A700" FontWeight="ExtraBold" DockPanel.Dock="Right"/>
+                                            <Border Background="#FFFFFF" BorderBrush="#E5E5E5" BorderThickness="1.5" CornerRadius="10" Padding="10,8" Margin="0,3">
+                                                <StackPanel>
+                                                    <DockPanel>
+                                                        <TextBlock Text="{Binding Earned_Points, StringFormat='{}{0:F1} điểm'}" Foreground="#58A700" FontWeight="ExtraBold" DockPanel.Dock="Right"/>
+                                                        <TextBlock Text="{Binding Section_Title}" Foreground="#777777" FontWeight="Bold" TextWrapping="Wrap"/>
+                                                    </DockPanel>
+                                                    <TextBlock Text="{Binding Question_Number, StringFormat='Câu {0}'}" Foreground="#1899D6" FontWeight="ExtraBold" Margin="0,3,0,2"/>
+                                                    <TextBlock Text="{Binding Question_Text}" Foreground="#3C3C3C" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                                                    <ItemsControl ItemsSource="{Binding Options}" Margin="0,0,0,4">
+                                                        <ItemsControl.ItemsPanel>
+                                                            <ItemsPanelTemplate><WrapPanel Orientation="Horizontal"/></ItemsPanelTemplate>
+                                                        </ItemsControl.ItemsPanel>
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate>
+                                                                <TextBlock Text="{Binding}" Foreground="#777777" TextWrapping="Wrap" Margin="0,0,12,2"/>
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
                                                     <StackPanel Orientation="Horizontal">
-                                                        <TextBlock Text="Chọn: " Foreground="#777777" FontSize="12"/>
-                                                        <TextBlock Text="{Binding Selected_Answer}" Foreground="#3C3C3C" FontWeight="Bold" FontSize="12" Margin="0,0,10,0"/>
-                                                        <TextBlock Text="| Đáp án: " Foreground="#777777" FontSize="12"/>
+                                                        <TextBlock Text="Bạn chọn: " Foreground="#777777" FontSize="12"/>
+                                                        <TextBlock Text="{Binding Selected_Answer_Display}" Foreground="#3C3C3C" FontWeight="Bold" FontSize="12" Margin="0,0,10,0"/>
+                                                        <TextBlock Text="| Đáp án đúng: " Foreground="#777777" FontSize="12"/>
                                                         <TextBlock Text="{Binding Correct_Answer}" Foreground="#58A700" FontWeight="ExtraBold" FontSize="12"/>
                                                     </StackPanel>
-                                                </DockPanel>
+                                                </StackPanel>
                                             </Border>
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>

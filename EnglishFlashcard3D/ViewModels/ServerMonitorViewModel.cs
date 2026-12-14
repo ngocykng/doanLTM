@@ -1,7 +1,6 @@
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Net;
-using System.Net.Http;
 using System.Net.Sockets;
 using System.Text.Json;
 using EnglishFlashcard3D.Models;
@@ -11,21 +10,23 @@ namespace EnglishFlashcard3D.ViewModels;
 
 public sealed class ServerMonitorViewModel : BaseViewModel, IDisposable
 {
-    private readonly ApiClientService _apiClient = new();
-    private readonly CancellationTokenSource _stopStreaming = new();
+    private readonly TcpMonitorClient _tcpClient = new();
+    private readonly CancellationTokenSource _stopMonitoring = new();
     private string _serverStatus = "Đang kết nối...";
-    private string _connectionMessage = "Đang chờ phản hồi từ API.";
+    private string _connectionMessage = "Đang chờ gói tin TCP từ server.";
     private string _lastUpdated = "";
+    private string _serverBindAddress = "Chưa kết nối";
 
     public ServerMonitorViewModel()
     {
-        ApiAddress = _apiClient.BaseAddress?.ToString() ?? "Chưa cấu hình địa chỉ API";
+        SocketAddress = _tcpClient.Address;
         LocalIpv4Addresses = GetLocalIpv4Addresses();
-        _ = ListenForServerEventsAsync(_stopStreaming.Token);
+        _ = MonitorServerAsync(_stopMonitoring.Token);
     }
 
     public ObservableCollection<ApiLogItem> Logs { get; } = new();
-    public string ApiAddress { get; }
+    public string SocketAddress { get; }
+    public string ServerBindAddress { get => _serverBindAddress; private set => SetField(ref _serverBindAddress, value); }
     public string LocalIpv4Addresses { get; }
     public string ServerStatus { get => _serverStatus; private set => SetField(ref _serverStatus, value); }
     public string ConnectionMessage { get => _connectionMessage; private set => SetField(ref _connectionMessage, value); }
@@ -33,79 +34,60 @@ public sealed class ServerMonitorViewModel : BaseViewModel, IDisposable
 
     public void Dispose()
     {
-        _stopStreaming.Cancel();
-        _stopStreaming.Dispose();
+        _stopMonitoring.Cancel();
+        _stopMonitoring.Dispose();
     }
 
-    private async Task ListenForServerEventsAsync(CancellationToken cancellationToken)
+    private async Task MonitorServerAsync(CancellationToken cancellationToken)
     {
         while (!cancellationToken.IsCancellationRequested)
         {
             try
             {
-                await _apiClient.StreamServerEventsAsync(HandleServerEvent, cancellationToken);
-                if (!cancellationToken.IsCancellationRequested)
-                    throw new HttpRequestException("Luồng sự kiện từ server đã đóng.");
+                var snapshot = await _tcpClient.GetSnapshotAsync(cancellationToken);
+                Logs.Clear();
+                foreach (var log in snapshot.Logs.Where(log => !string.Equals(log.Endpoint, "monitor.snapshot", StringComparison.Ordinal)))
+                    Logs.Add(log);
+
+                ServerBindAddress = $"{snapshot.ServerAddress}:{snapshot.Port}";
+                ServerStatus = "ĐANG LẮNG NGHE TCP";
+                ConnectionMessage = "Đã gửi gói monitor.snapshot và nhận phản hồi qua TCP.";
+                LastUpdated = DateTime.Now.ToString("HH:mm:ss.fff");
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 return;
             }
-            catch (HttpRequestException)
+            catch (OperationCanceledException)
             {
                 ServerStatus = "NGẮT KẾT NỐI";
-                ConnectionMessage = "Mất kết nối với API; đang thử kết nối lại...";
+                ConnectionMessage = "Kết nối TCP hết thời gian; đang thử lại...";
+            }
+            catch (SocketException)
+            {
+                ServerStatus = "NGẮT KẾT NỐI";
+                ConnectionMessage = "Không kết nối được socket TCP; đang thử lại...";
             }
             catch (IOException)
             {
-                ServerStatus = "NGẮT KẾT NỐI";
-                ConnectionMessage = "Luồng log bị ngắt; đang thử kết nối lại...";
-            }
-            catch (TaskCanceledException)
-            {
-                ServerStatus = "NGẮT KẾT NỐI";
-                ConnectionMessage = "Kết nối luồng log hết thời gian; đang thử kết nối lại...";
+                ServerStatus = "LỖI GÓI TIN";
+                ConnectionMessage = "Server đóng kết nối hoặc trả gói tin không hợp lệ; đang thử lại...";
             }
             catch (JsonException)
             {
                 ServerStatus = "LỖI DỮ LIỆU";
-                ConnectionMessage = "API gửi sự kiện giám sát không đúng định dạng; đang thử kết nối lại...";
+                ConnectionMessage = "Không giải mã được phản hồi JSON trong gói TCP; đang thử lại...";
             }
 
             try
             {
-                await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
+                await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 return;
             }
         }
-    }
-
-    private void HandleServerEvent(ServerMonitorEvent serverEvent)
-    {
-        if (serverEvent.Type == "snapshot" && serverEvent.Logs is not null)
-        {
-            Logs.Clear();
-            foreach (var log in serverEvent.Logs)
-                Logs.Add(log);
-        }
-        else if (serverEvent.Type == "log" && serverEvent.Log is not null
-                 && !Logs.Any(existing => existing.Id == serverEvent.Log.Id))
-        {
-            Logs.Insert(0, serverEvent.Log);
-            while (Logs.Count > 100)
-                Logs.RemoveAt(Logs.Count - 1);
-        }
-        else
-        {
-            return;
-        }
-
-        ServerStatus = "ĐANG HOẠT ĐỘNG";
-        ConnectionMessage = "Đang nhận log trực tiếp từ server.";
-        LastUpdated = DateTime.Now.ToString("HH:mm:ss.fff");
     }
 
     private static string GetLocalIpv4Addresses()

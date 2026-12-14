@@ -43,6 +43,27 @@ public class AudioService : IDisposable
         }
     }
 
+    public bool? ToggleSpeakingPause()
+    {
+        try
+        {
+            if (_synthesizer.State == SynthesizerState.Speaking)
+            {
+                _synthesizer.Pause();
+                return true;
+            }
+            if (_synthesizer.State == SynthesizerState.Paused)
+            {
+                _synthesizer.Resume();
+                return false;
+            }
+        }
+        catch (InvalidOperationException)
+        {
+        }
+        return null;
+    }
+
     public void StopSpeaking()
     {
         try { _synthesizer.SpeakAsyncCancelAll(); }

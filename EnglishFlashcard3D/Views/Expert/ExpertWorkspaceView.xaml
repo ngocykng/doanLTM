@@ -21,8 +21,8 @@
                         <TextBlock Text="Sinh viên mục tiêu:" Foreground="#777777" FontWeight="Bold" FontSize="12" Margin="0,4,0,3"/>
                         <ComboBox ItemsSource="{Binding StudentsList}" SelectedItem="{Binding SelectedExamStudent}" DisplayMemberPath="Name" Margin="0,0,0,10"/>
 
-                        <TextBlock Text="Chủ đề từ vựng đã học:" Foreground="#777777" FontWeight="Bold" FontSize="12" Margin="0,4,0,3"/>
-                        <ComboBox ItemsSource="{Binding StudentTopics}" SelectedItem="{Binding SelectedExamTopic}" DisplayMemberPath="Name" Margin="0,0,0,10"/>
+                        <TextBlock Text="Dữ liệu từ vựng đưa vào đề:" Foreground="#777777" FontWeight="Bold" FontSize="12" Margin="0,4,0,3"/>
+                        <TextBlock Text="{Binding StudentVocabularySummary}" Foreground="#555555" TextWrapping="Wrap" Margin="0,0,0,10"/>
 
                         <TextBlock Text="Đề tài (Giảng viên tự ghi để AI nhận diện &amp; ra đề):" Foreground="#1899D6" FontWeight="ExtraBold" FontSize="12" Margin="0,4,0,3"/>
                         <TextBox Text="{Binding ExamTopicInput, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,10" ToolTip="VD: Renewable Energy, Smart Cities, Sustainable Architecture"/>
@@ -30,7 +30,16 @@
                         <TextBlock Text="Cấp độ CEFR mục tiêu:" Foreground="#777777" FontWeight="Bold" FontSize="12" Margin="0,4,0,3"/>
                         <ComboBox ItemsSource="{Binding CefrLevels}" SelectedItem="{Binding ExamCefrLevel}" Margin="0,0,0,12"/>
 
-                        <TextBlock Text="CẤU TRÚC 4 PHẦN THI KHẢO THÍ" FontWeight="ExtraBold" Foreground="#1899D6" FontSize="12" Margin="0,2,0,8"/>
+                        <TextBlock Text="CẤU TRÚC CÁC PHẦN THI" FontWeight="ExtraBold" Foreground="#1899D6" FontSize="12" Margin="0,2,0,8"/>
+
+                        <Border Background="#F0FAFF" BorderBrush="#84D8FF" BorderThickness="1.5" CornerRadius="12" Padding="10" Margin="0,0,0,6">
+                            <Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="62"/><ColumnDefinition Width="62"/></Grid.ColumnDefinitions>
+                                <CheckBox Grid.Column="0" IsChecked="{Binding IncludeListening}" Content="Nghe hiểu (Listening)" VerticalAlignment="Center"/>
+                                <StackPanel Grid.Column="1" Margin="4,0"><TextBlock Text="Số câu" Foreground="#777777" FontSize="10" FontWeight="Bold"/><TextBox Text="{Binding ListeningCount, UpdateSourceTrigger=PropertyChanged}" Padding="6"/></StackPanel>
+                                <StackPanel Grid.Column="2" Margin="4,0"><TextBlock Text="Điểm" Foreground="#777777" FontSize="10" FontWeight="Bold"/><TextBox Text="{Binding ListeningPoints, UpdateSourceTrigger=PropertyChanged}" Padding="6"/></StackPanel>
+                            </Grid>
+                        </Border>
 
                         <Border Background="#F7F7F7" BorderBrush="#E5E5E5" BorderThickness="1.5" CornerRadius="12" Padding="10" Margin="0,0,0,6">
                             <Grid>
@@ -345,6 +354,32 @@
                             </StackPanel>
                         </Border>
 
+                        <Border Background="#F0FAFF" BorderBrush="#84D8FF" BorderThickness="2" CornerRadius="14" Padding="12" Margin="0,0,0,12"
+                                Visibility="{Binding SelectedSubmission.Exam_Review, Converter={StaticResource HasValueToVisibilityConverter}}">
+                            <StackPanel>
+                                <TextBlock Text="NỘI DUNG ĐỀ THI" FontWeight="ExtraBold" Foreground="#1899D6" FontSize="12.5" Margin="0,0,0,8"/>
+                                <TextBlock Text="{Binding SelectedSubmission.Exam_Review.Exam_Title}" FontWeight="ExtraBold" Foreground="#3C3C3C" FontSize="14" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                <ItemsControl ItemsSource="{Binding SelectedSubmission.Exam_Review.Sections}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <StackPanel Margin="0,0,0,10">
+                                                <TextBlock Text="{Binding Title}" FontWeight="ExtraBold" Foreground="#3C3C3C" TextWrapping="Wrap"/>
+                                                <TextBlock Text="{Binding Passage}" Foreground="#555555" TextWrapping="Wrap" Margin="0,4,0,4"
+                                                           Visibility="{Binding Passage, Converter={StaticResource HasValueToVisibilityConverter}}"/>
+                                                <ItemsControl ItemsSource="{Binding Questions}">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <TextBlock Text="{Binding Question_Text, StringFormat='Câu {0}: '}" Foreground="#555555" TextWrapping="Wrap" Margin="4,2"/>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
+
                         <Border Background="#F7F7F7" BorderBrush="#E5E5E5" BorderThickness="2" CornerRadius="14" Padding="12" Margin="0,0,0,12"
                                 Visibility="{Binding SelectedSubmission.Exam_Answers, Converter={StaticResource HasValueToVisibilityConverter}}">
                             <StackPanel>
@@ -355,17 +390,31 @@
                                 <ItemsControl ItemsSource="{Binding SelectedSubmission.Exam_Answers}">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
-                                            <Border Background="#FFFFFF" BorderBrush="#E5E5E5" BorderThickness="1.5" CornerRadius="10" Padding="10,6" Margin="0,3">
-                                                <DockPanel>
-                                                    <TextBlock Text="{Binding Question_Number, StringFormat='Câu {0}: '}" FontWeight="ExtraBold" Foreground="#1899D6"/>
-                                                    <TextBlock Text="{Binding Earned_Points, StringFormat='+{0:F1}đ'}" Foreground="#58A700" FontWeight="ExtraBold" DockPanel.Dock="Right"/>
+                                            <Border Background="#FFFFFF" BorderBrush="#E5E5E5" BorderThickness="1.5" CornerRadius="10" Padding="10,8" Margin="0,3">
+                                                <StackPanel>
+                                                    <DockPanel>
+                                                        <TextBlock Text="{Binding Earned_Points, StringFormat='+{0:F1}đ'}" Foreground="#58A700" FontWeight="ExtraBold" DockPanel.Dock="Right"/>
+                                                        <TextBlock Text="{Binding Section_Title}" FontWeight="ExtraBold" Foreground="#777777" TextWrapping="Wrap"/>
+                                                    </DockPanel>
+                                                    <TextBlock Text="{Binding Question_Number, StringFormat='Câu {0}'}" FontWeight="ExtraBold" Foreground="#1899D6" Margin="0,3,0,2"/>
+                                                    <TextBlock Text="{Binding Question_Text}" Foreground="#3C3C3C" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                                                    <ItemsControl ItemsSource="{Binding Options}" Margin="0,0,0,4">
+                                                        <ItemsControl.ItemsPanel>
+                                                            <ItemsPanelTemplate><WrapPanel Orientation="Horizontal"/></ItemsPanelTemplate>
+                                                        </ItemsControl.ItemsPanel>
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate>
+                                                                <TextBlock Text="{Binding}" Foreground="#777777" TextWrapping="Wrap" Margin="0,0,12,2"/>
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
                                                     <StackPanel Orientation="Horizontal">
-                                                        <TextBlock Text="Chọn: " Foreground="#777777" FontSize="12"/>
-                                                        <TextBlock Text="{Binding Selected_Answer}" Foreground="#3C3C3C" FontWeight="Bold" FontSize="12" Margin="0,0,10,0"/>
-                                                        <TextBlock Text="| Đáp án: " Foreground="#777777" FontSize="12"/>
-                                                        <TextBlock Text="{Binding Correct_Answer}" Foreground="#58A700" FontWeight="ExtraBold" FontSize="12"/>
+                                                        <TextBlock Text="Sinh viên chọn: " Foreground="#777777" FontSize="12"/>
+                                                        <TextBlock Text="{Binding Selected_Answer_Display}" Foreground="#3C3C3C" FontWeight="Bold" FontSize="12" Margin="0,0,10,0"/>
+                                                        <TextBlock Text="| Đáp án đúng: " Foreground="#777777" FontSize="12"/>
+                                                        <TextBlock Text="{Binding Correct_Answer, TargetNullValue=(ẩn), FallbackValue=(ẩn)}" Foreground="#58A700" FontWeight="ExtraBold" FontSize="12"/>
                                                     </StackPanel>
-                                                </DockPanel>
+                                                </StackPanel>
                                             </Border>
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>

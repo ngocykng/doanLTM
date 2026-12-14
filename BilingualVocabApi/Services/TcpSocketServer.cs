@@ -1,0 +1,622 @@
+using System.Buffers.Binary;
+using System.Net;
+using System.Net.Sockets;
+using System.Text.Json;
+using BilingualVocabApi.Models;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+
+namespace BilingualVocabApi.Services;
+
+public sealed class TcpSocketServer : BackgroundService
+{
+    private const int MaxPacketLength = 1_048_576;
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+        PropertyNameCaseInsensitive = true
+    };
+
+    private readonly JsonDatabase _database;
+    private readonly TokenService _tokens;
+    private readonly GeminiGenerationService _gemini;
+    private readonly ILogger<TcpSocketServer> _logger;
+    private readonly IPAddress _bindAddress;
+    private readonly int _port;
+    private TcpListener? _listener;
+
+    public TcpSocketServer(IConfiguration configuration, JsonDatabase database, TokenService tokens, GeminiGenerationService gemini, ILogger<TcpSocketServer> logger)
+    {
+        _database = database;
+        _tokens = tokens;
+        _gemini = gemini;
+        _logger = logger;
+        var host = configuration["TcpServerHost"] ?? "0.0.0.0";
+        if (!IPAddress.TryParse(host, out var bindAddress))
+            throw new InvalidOperationException($"TcpServerHost must be an IP address, but was '{host}'.");
+        _bindAddress = bindAddress;
+
+        _port = int.TryParse(configuration["TcpServerPort"], out var configuredPort) ? configuredPort : 5050;
+        if (_port is < 1 or > 65535)
+            throw new InvalidOperationException($"TcpServerPort must be between 1 and 65535, but was '{_port}'.");
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        _listener = new TcpListener(_bindAddress, _port);
+        _listener.Start();
+        _logger.LogInformation("TCP socket server listening on {Address}:{Port}", _bindAddress, _port);
+
+        try
+        {
+            while (!stoppingToken.IsCancellationRequested)
+            {
+                var client = await _listener.AcceptTcpClientAsync(stoppingToken);
+                _ = HandleClientAsync(client, stoppingToken);
+            }
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            _listener.Stop();
+            _listener = null;
+        }
+    }
+
+    public override Task StopAsync(CancellationToken cancellationToken)
+    {
+        _listener?.Stop();
+        return base.StopAsync(cancellationToken);
+    }
+
+    private async Task HandleClientAsync(TcpClient client, CancellationToken stoppingToken)
+    {
+        using (client)
+        {
+            var remote = client.Client.RemoteEndPoint as IPEndPoint;
+            var remoteIp = remote?.Address.ToString() ?? "unknown";
+            try
+            {
+                var stream = client.GetStream();
+                var requestBytes = await ReadPacketAsync(stream, stoppingToken);
+                var request = JsonSerializer.Deserialize<TcpRequest>(requestBytes, JsonOptions)
+                    ?? throw new JsonException("TCP request packet is empty.");
+                var operation = request.Operation?.Trim();
+                object response;
+                bool accepted;
+                try
+                {
+                    (response, accepted) = await DispatchAsync(operation, request.Payload, request.Token, stoppingToken);
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or JsonException
+                    || ex is OperationCanceledException && !stoppingToken.IsCancellationRequested)
+                {
+                    response = new { success = false, error = ex.Message };
+                    accepted = false;
+                    _logger.LogWarning(ex, "TCP operation {Operation} failed for client {ClientAddress}:{ClientPort}", operation, remoteIp, remote?.Port);
+                }
+
+                if (!string.Equals(operation, "monitor.snapshot", StringComparison.Ordinal))
+                {
+                    var isLogin = string.Equals(operation, "auth.login", StringComparison.Ordinal);
+                    _database.AddApiLog(new ApiLog
+                    {
+                        Id = $"tcp-{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}-{Guid.NewGuid():N}"[..24],
+                        Timestamp = DateTime.UtcNow.ToString("O"),
+                        Endpoint = isLogin
+                            ? accepted ? "Đăng nhập thành công" : "Đăng nhập thất bại"
+                            : operation ?? "(missing operation)",
+                        Method = "TCP",
+                        Status = accepted ? 1 : 0,
+                        User_Email = isLogin ? GetString(request.Payload, "email") : null,
+                        Client_Ip = remoteIp
+                    });
+                }
+
+                await WritePacketAsync(stream, JsonSerializer.SerializeToUtf8Bytes(response, JsonOptions), stoppingToken);
+                if (!string.Equals(operation, "monitor.snapshot", StringComparison.Ordinal))
+                {
+                    _logger.LogInformation("TCP {Operation} request from {ClientAddress}:{ClientPort} completed with accepted={Accepted}",
+                        operation, remoteIp, remote?.Port, accepted);
+                }
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+            }
+            catch (Exception ex) when (ex is IOException or SocketException or JsonException)
+            {
+                _logger.LogWarning(ex, "Failed to process TCP packet from {ClientAddress}:{ClientPort}", remoteIp, remote?.Port);
+            }
+        }
+    }
+
+    private async Task<(object Response, bool Accepted)> DispatchAsync(string? operation, JsonElement payload, string? token, CancellationToken cancellationToken)
+    {
+        if (string.Equals(operation, "monitor.snapshot", StringComparison.Ordinal))
+        {
+            return (new
+            {
+                success = true,
+                status = "online",
+                server_address = _bindAddress.ToString(),
+                port = _port,
+                logs = _database.GetApiLogs(500)
+            }, true);
+        }
+
+        if (string.Equals(operation, "auth.login", StringComparison.Ordinal))
+        {
+            var email = GetString(payload, "email");
+            var password = GetString(payload, "password");
+            if (string.IsNullOrWhiteSpace(email)) return Error("Email không được để trống");
+            var storedUser = _database.GetUserByEmail(email);
+            if (storedUser is null || !PasswordSecurity.VerifyPassword(password, storedUser.Password)) return Error("Email hoặc mật khẩu không đúng.");
+            if (storedUser.Status == "suspended") return Error("Tài khoản đã bị tạm khóa.");
+            if (!PasswordSecurity.IsHashed(storedUser.Password) && !string.IsNullOrEmpty(password))
+                _database.UpgradePasswordHash(storedUser.Id, password);
+            _database.UpdateUser(storedUser.Id, new Dictionary<string, object?> { ["last_active"] = "Vừa mới" });
+            var user = _database.GetUser(storedUser.Id)!;
+            return (new { success = true, user, token = _tokens.IssueToken(user.Id) }, true);
+        }
+
+        if (string.Equals(operation, "auth.register", StringComparison.Ordinal))
+        {
+            var email = GetString(payload, "email");
+            var name = GetString(payload, "name");
+            var password = GetString(payload, "password");
+            if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(password))
+                return Error("Vui lòng điền đầy đủ email, họ tên và mật khẩu");
+            if (_database.GetUserByEmail(email) is not null) return Error("Email này đã được đăng ký");
+            var user = _database.AddUser(new User
+            {
+                Id = $"user-{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}",
+                Email = email.Trim().ToLowerInvariant(),
+                Password = PasswordSecurity.HashPassword(password),
+                Name = name.Trim(),
+                Role = "student",
+                Student_Id = GetString(payload, "student_id"),
+                Department = GetString(payload, "department") ?? "Khoa Kiến trúc",
+                Expertise = GetString(payload, "expertise"),
+                Target_Cefr = GetString(payload, "target_cefr") ?? "B2",
+                Status = "active",
+                Created_At = DateTime.UtcNow.ToString("O"),
+                Last_Active = "Vừa mới"
+            });
+            return (new { success = true, user, token = _tokens.IssueToken(user.Id) }, true);
+        }
+
+        var authenticatedUser = GetAuthenticatedUser(token);
+        if (authenticatedUser is null) return Error("Phiên đăng nhập không hợp lệ hoặc tài khoản không có quyền truy cập.");
+
+        if (string.Equals(operation, "admin.stats", StringComparison.Ordinal))
+            return authenticatedUser.Role.Equals("admin", StringComparison.OrdinalIgnoreCase)
+                ? (new { success = true, stats = _database.GetAdminStats() }, true)
+                : Error("Chỉ Admin mới có quyền thực hiện thao tác này.");
+
+        if (string.Equals(operation, "admin.logs.list", StringComparison.Ordinal))
+            return authenticatedUser.Role.Equals("admin", StringComparison.OrdinalIgnoreCase)
+                ? (new { success = true, logs = _database.GetApiLogs(100) }, true)
+                : Error("Chỉ Admin mới có quyền thực hiện thao tác này.");
+
+        if (string.Equals(operation, "student.assignments.list", StringComparison.Ordinal))
+            return authenticatedUser.Role.Equals("student", StringComparison.OrdinalIgnoreCase)
+                ? (new { success = true, assignments = _database.GetStudentAssignments(authenticatedUser.Id) }, true)
+                : Error("Chỉ sinh viên mới có quyền xem danh sách đề được giao.");
+
+        if (string.Equals(operation, "student.assignment.detail", StringComparison.Ordinal))
+        {
+            if (!authenticatedUser.Role.Equals("student", StringComparison.OrdinalIgnoreCase))
+                return Error("Chỉ sinh viên mới có quyền xem chi tiết đề thi.");
+            var assignmentId = GetString(payload, "assignment_id");
+            var assignment = string.IsNullOrWhiteSpace(assignmentId)
+                ? null
+                : _database.GetSanitizedAssignmentForStudent(assignmentId, authenticatedUser.Id);
+            return assignment is null
+                ? Error("Không tìm thấy đề thi đã giao cho sinh viên này.")
+                : (new { success = true, assignment }, true);
+        }
+
+        if (string.Equals(operation, "users.list", StringComparison.Ordinal))
+            return authenticatedUser.Role.Equals("admin", StringComparison.OrdinalIgnoreCase)
+                || authenticatedUser.Role.Equals("expert", StringComparison.OrdinalIgnoreCase)
+                ? (new { success = true, users = _database.GetUsers() }, true)
+                : Error("Quyền truy cập bị từ chối.");
+
+        if (string.Equals(operation, "expert.students.progress", StringComparison.Ordinal))
+            return authenticatedUser.Role.Equals("expert", StringComparison.OrdinalIgnoreCase)
+                ? (new { success = true, students = _database.GetStudentProgress() }, true)
+                : Error("Chỉ giảng viên mới có quyền xem tiến độ sinh viên.");
+
+        if (string.Equals(operation, "expert.submissions.list", StringComparison.Ordinal))
+            return authenticatedUser.Role.Equals("expert", StringComparison.OrdinalIgnoreCase)
+                ? (new { success = true, submissions = _database.GetSubmissionsForExpert(authenticatedUser.Id) }, true)
+                : Error("Chỉ giảng viên mới có quyền xem danh sách bài nộp.");
+
+        if (string.Equals(operation, "expert.student.topics", StringComparison.Ordinal))
+        {
+            if (!authenticatedUser.Role.Equals("expert", StringComparison.OrdinalIgnoreCase))
+                return Error("Chỉ giảng viên mới có quyền xem chủ đề của sinh viên.");
+            var studentId = GetString(payload, "student_id");
+            var student = string.IsNullOrWhiteSpace(studentId) ? null : _database.GetUser(studentId);
+            if (student is not { Role: "student", Status: "active" }) return Error("Không tìm thấy sinh viên đang hoạt động.");
+            return (new { success = true, topics = _database.GetTopicsForUser(student.Id) }, true);
+        }
+
+        if (string.Equals(operation, "expert.assignments.list", StringComparison.Ordinal))
+            return authenticatedUser.Role.Equals("expert", StringComparison.OrdinalIgnoreCase)
+                ? (new { success = true, assignments = _database.GetAssignments(authenticatedUser.Id) }, true)
+                : Error("Chỉ giảng viên mới có quyền xem danh sách bài tập.");
+
+        if (string.Equals(operation, "expert.assignment.create", StringComparison.Ordinal))
+        {
+            if (!authenticatedUser.Role.Equals("expert", StringComparison.OrdinalIgnoreCase))
+                return Error("Chỉ giảng viên mới có quyền tạo bài tập.");
+            var create = JsonSerializer.Deserialize<AssignmentCreateDto>(payload.GetRawText(), JsonOptions)
+                ?? throw new JsonException("Assignment payload is invalid.");
+            if (string.IsNullOrWhiteSpace(create.Title) || string.IsNullOrWhiteSpace(create.Content))
+                return Error("Tiêu đề và nội dung bài tập không được để trống.");
+            if (create.Skill is not ("reading" or "listening")) return Error("Kỹ năng chỉ hỗ trợ reading hoặc listening.");
+            if (create.Target_Level is not ("A1" or "A2" or "B1" or "B2" or "C1" or "C2")) return Error("Cấp độ CEFR không hợp lệ.");
+            if (create.Duration_Minutes is < 1 or > 300) return Error("Thời gian làm bài phải từ 1 đến 300 phút.");
+            if (!string.IsNullOrWhiteSpace(create.Target_Student_Id))
+            {
+                var targetStudent = _database.GetUser(create.Target_Student_Id);
+                if (targetStudent is not { Role: "student", Status: "active" }) return Error("Không tìm thấy sinh viên được giao bài.");
+                create.Target_Student_Name = targetStudent.Name;
+            }
+            var assignment = new Assignment
+            {
+                Id = $"assign-{Guid.NewGuid():N}",
+                Expert_Id = authenticatedUser.Id,
+                Expert_Name = authenticatedUser.Name,
+                Title = create.Title.Trim(),
+                Skill = create.Skill,
+                Target_Level = create.Target_Level,
+                Duration_Minutes = create.Duration_Minutes,
+                Content = create.Content.Trim(),
+                Instructions = create.Instructions.Trim(),
+                Reference_Media_Url = create.Reference_Media_Url,
+                Due_Date = create.Due_Date,
+                Max_Score = create.Max_Score > 0 ? create.Max_Score : 10.0,
+                Reading_Quiz = create.Reading_Quiz,
+                Target_Student_Id = create.Target_Student_Id,
+                Target_Student_Name = create.Target_Student_Name,
+                Topic_Ids = create.Topic_Ids,
+                Topic_Names = create.Topic_Names,
+                Status = "draft"
+            };
+            return (new { success = true, assignment = _database.AddAssignment(assignment) }, true);
+        }
+
+        if (string.Equals(operation, "expert.assignment.update", StringComparison.Ordinal))
+        {
+            if (!authenticatedUser.Role.Equals("expert", StringComparison.OrdinalIgnoreCase))
+                return Error("Chỉ giảng viên mới có quyền cập nhật bài tập.");
+            var assignmentId = GetString(payload, "assignment_id");
+            var assignment = string.IsNullOrWhiteSpace(assignmentId) ? null : _database.GetAssignment(assignmentId);
+            if (assignment is null || assignment.Expert_Id != authenticatedUser.Id) return Error("Không tìm thấy bài tập của giảng viên.");
+            var updates = JsonSerializer.Deserialize<AssignmentUpdateDto>(payload.GetRawText(), JsonOptions)
+                ?? throw new JsonException("Assignment update payload is invalid.");
+            var updated = _database.UpdateAssignment(assignment.Id, updates);
+            return updated is null ? Error("Không cập nhật được bài tập.") : (new { success = true, assignment = updated }, true);
+        }
+
+        if (string.Equals(operation, "expert.assignment.delete", StringComparison.Ordinal)
+            || string.Equals(operation, "expert.assignment.publish", StringComparison.Ordinal)
+            || string.Equals(operation, "expert.assignment.show-answers", StringComparison.Ordinal))
+        {
+            if (!authenticatedUser.Role.Equals("expert", StringComparison.OrdinalIgnoreCase))
+                return Error("Chỉ giảng viên mới có quyền thay đổi bài tập.");
+            var assignmentId = GetString(payload, "assignment_id");
+            var assignment = string.IsNullOrWhiteSpace(assignmentId) ? null : _database.GetAssignment(assignmentId);
+            if (assignment is null || assignment.Expert_Id != authenticatedUser.Id) return Error("Không tìm thấy bài tập của giảng viên.");
+            if (string.Equals(operation, "expert.assignment.delete", StringComparison.Ordinal))
+                return _database.DeleteAssignment(assignment.Id) ? (new { success = true }, true) : Error("Xóa bài tập thất bại.");
+            if (string.Equals(operation, "expert.assignment.publish", StringComparison.Ordinal))
+                return _database.PublishAssignment(assignment.Id) is { } published
+                    ? (new { success = true, assignment = published }, true)
+                    : Error("Giao bài tập thất bại.");
+            var showAnswers = GetBool(payload, "show_answers");
+            if (!showAnswers.HasValue) return Error("Thiếu trạng thái hiển thị đáp án.");
+            return _database.SetShowAnswers(assignment.Id, showAnswers.Value) is { } updated
+                ? (new { success = true, assignment = updated }, true)
+                : Error("Không cập nhật được trạng thái đáp án.");
+        }
+
+        if (string.Equals(operation, "expert.assignment.generate-draft", StringComparison.Ordinal))
+        {
+            if (!authenticatedUser.Role.Equals("expert", StringComparison.OrdinalIgnoreCase))
+                return Error("Chỉ giảng viên mới có quyền tạo bản nháp bài tập.");
+            var topic = GetString(payload, "topic") ?? string.Empty;
+            var skill = GetString(payload, "skill") ?? string.Empty;
+            var cefrLevel = GetString(payload, "cefr_level") ?? string.Empty;
+            var questionCount = GetInt(payload, "question_count") ?? 4;
+            var draft = await _gemini.GenerateSkillAssignmentAsync(topic, skill, cefrLevel, questionCount, cancellationToken);
+            return (new { success = true, draft }, true);
+        }
+
+        if (string.Equals(operation, "expert.exam.save", StringComparison.Ordinal))
+        {
+            if (!authenticatedUser.Role.Equals("expert", StringComparison.OrdinalIgnoreCase))
+                return Error("Chỉ giảng viên mới có quyền lưu hoặc giao đề thi.");
+            var create = JsonSerializer.Deserialize<AssignmentCreateDto>(payload.GetRawText(), JsonOptions)
+                ?? throw new JsonException("Exam assignment payload is invalid.");
+            if (create.Exam_Structure is null || create.Exam_Structure.Sections.Count == 0)
+                return Error("Đề thi chưa có cấu trúc câu hỏi để lưu.");
+            if (create.Status is not ("draft" or "published")) return Error("Trạng thái đề thi không hợp lệ.");
+            var student = string.IsNullOrWhiteSpace(create.Target_Student_Id) ? null : _database.GetUser(create.Target_Student_Id);
+            if (student is not { Role: "student", Status: "active" }) return Error("Không tìm thấy sinh viên được giao đề.");
+            foreach (var topicId in create.Topic_Ids)
+            {
+                if (_database.GetTopicForUser(topicId, student.Id) is null)
+                    return Error("Một hoặc nhiều chủ đề không thuộc sinh viên đã chọn.");
+            }
+            var assignment = new Assignment
+            {
+                Id = $"exam-{Guid.NewGuid():N}",
+                Expert_Id = authenticatedUser.Id,
+                Expert_Name = authenticatedUser.Name,
+                Title = string.IsNullOrWhiteSpace(create.Title) ? create.Exam_Structure.Exam_Title : create.Title.Trim(),
+                Skill = "exam",
+                Target_Level = create.Target_Level,
+                Duration_Minutes = create.Duration_Minutes,
+                Due_Date = create.Due_Date,
+                Target_Student_Id = student.Id,
+                Target_Student_Name = student.Name,
+                Topic_Ids = create.Topic_Ids,
+                Topic_Names = create.Topic_Names,
+                Status = create.Status,
+                Show_Answers = create.Show_Answers,
+                Exam_Structure = create.Exam_Structure,
+                Max_Score = create.Exam_Structure.Total_Score
+            };
+            return (new { success = true, assignment = _database.AddAssignment(assignment) }, true);
+        }
+
+        if (string.Equals(operation, "expert.exam.generate", StringComparison.Ordinal))
+        {
+            if (!authenticatedUser.Role.Equals("expert", StringComparison.OrdinalIgnoreCase))
+                return Error("Chỉ giảng viên mới có quyền sinh đề thi.");
+            var request = JsonSerializer.Deserialize<ExamGenerationRequestDto>(payload.GetRawText(), JsonOptions)
+                ?? throw new JsonException("Exam request payload is invalid.");
+            var student = _database.GetUser(request.Student_Id);
+            if (student is not { Role: "student", Status: "active" }) return Error("Không tìm thấy sinh viên đang hoạt động.");
+            var studentTopics = _database.GetTopicsForUser(student.Id);
+            var studentTopicIds = studentTopics.Select(topic => topic.Id).ToHashSet(StringComparer.Ordinal);
+            if (request.Topic_Ids.Any(topicId => !studentTopicIds.Contains(topicId)))
+                return Error("Một hoặc nhiều chủ đề không thuộc sinh viên đã chọn.");
+            var topicNames = studentTopics.Select(topic => topic.Name).ToList();
+            if (!string.IsNullOrWhiteSpace(request.Custom_Topic)) topicNames.Add(request.Custom_Topic.Trim());
+            var vocabulary = studentTopics
+                .SelectMany(topic => _database.GetCardsByTopic(topic.Id))
+                .Where(card => !string.IsNullOrWhiteSpace(card.Word_En))
+                .Select(card => $"{card.Word_En} — {card.Meaning_Vi}; example: {card.Example_En} ({card.Example_Meaning_Vi})")
+                .ToList();
+            var exam = await _gemini.GenerateExamAsync(request, student, topicNames, vocabulary, cancellationToken);
+            return (new { success = true, exam_structure = exam }, true);
+        }
+
+        if (string.Equals(operation, "admin.user.update", StringComparison.Ordinal))
+        {
+            if (!authenticatedUser.Role.Equals("admin", StringComparison.OrdinalIgnoreCase))
+                return Error("Chỉ Admin mới được chỉnh sửa tài khoản.");
+            var userId = GetString(payload, "user_id");
+            var role = GetString(payload, "role");
+            var status = GetString(payload, "status");
+            var target = string.IsNullOrWhiteSpace(userId) ? null : _database.GetUser(userId);
+            if (target is null) return Error("Không tìm thấy người dùng.");
+            if (target.Id == "user-admin-root" || target.Email.Equals("admin@123", StringComparison.OrdinalIgnoreCase))
+                return Error("Không thể thay đổi tài khoản quản trị cố định.");
+            if (role is not null && role is not ("student" or "expert"))
+                return Error("Vai trò chỉ có thể là student hoặc expert.");
+            var updates = new Dictionary<string, object?>();
+            if (role is not null) updates["role"] = role;
+            if (status is not null) updates["status"] = status;
+            var updated = _database.UpdateUser(userId!, updates);
+            return updated is null ? Error("Không tìm thấy người dùng.") : (new { success = true, user = updated }, true);
+        }
+
+        if (!authenticatedUser.Role.Equals("student", StringComparison.OrdinalIgnoreCase))
+            return Error("Thao tác này chỉ dành cho tài khoản student.");
+
+        switch (operation)
+        {
+            case "student.submissions.list":
+                return (new { success = true, submissions = _database.GetSubmissionsForStudent(authenticatedUser.Id) }, true);
+            case "student.exam.submit":
+            {
+                var submissionRequest = JsonSerializer.Deserialize<ExamSubmissionDto>(payload.GetRawText(), JsonOptions)
+                    ?? throw new JsonException("Exam submission payload is invalid.");
+                if (string.IsNullOrWhiteSpace(submissionRequest.Assignment_Id))
+                    return Error("Thiếu mã đề thi.");
+                var accessibleAssignment = _database.GetSanitizedAssignmentForStudent(submissionRequest.Assignment_Id, authenticatedUser.Id);
+                if (accessibleAssignment is null)
+                    return Error("Không tìm thấy đề thi đã giao cho sinh viên này.");
+                var assignment = _database.GetAssignment(submissionRequest.Assignment_Id);
+                if (assignment?.Exam_Structure is null)
+                    return Error("Đề thi không có cấu trúc câu hỏi để chấm.");
+
+                var submission = _database.AddExamSubmissionOnce(new Submission
+                {
+                    Id = $"submission-{Guid.NewGuid():N}",
+                    Assignment_Id = assignment.Id,
+                    Assignment_Title = assignment.Title,
+                    Skill = "exam",
+                    Student_Id = authenticatedUser.Id,
+                    Student_Name = authenticatedUser.Name,
+                    Student_Code = authenticatedUser.Student_Id,
+                    Student_Department = authenticatedUser.Department,
+                    Content = "Bài thi trắc nghiệm đã nộp.",
+                    Duration_Spent = submissionRequest.Duration_Spent,
+                    Exam_Answers = submissionRequest.Answers.Select(answer => new StudentExamAnswer
+                    {
+                        Section_Id = answer.Section_Id,
+                        Question_Number = answer.Question_Number,
+                        Selected_Answer = answer.Selected_Answer ?? string.Empty
+                    }).ToList()
+                });
+                if (submission is null)
+                    return Error("Bạn đã làm bài thi này rồi. Hãy xem điểm của mình.");
+                return (new
+                {
+                    success = true,
+                    submission = _database.GetSanitizedSubmissionForStudent(submission.Id, authenticatedUser.Id)
+                }, true);
+            }
+            case "vocab.topics.list":
+                return (new { success = true, topics = _database.GetTopicsForUser(authenticatedUser.Id) }, true);
+            case "vocab.topic.create":
+            {
+                var name = GetString(payload, "name")?.Trim();
+                var level = GetString(payload, "level")?.Trim().ToUpperInvariant();
+                if (string.IsNullOrWhiteSpace(name) || name.Length > 80)
+                    return Error("Tên chủ đề phải có từ 1 đến 80 ký tự.");
+                if (_database.GetTopicsForUser(authenticatedUser.Id).Any(topic => topic.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
+                    return Error("Tên chủ đề đã tồn tại. Hãy chọn tên khác.");
+                if (level is null || !new[] { "A1", "A2", "B1", "B2", "C1", "C2" }.Contains(level))
+                    return Error("Vui lòng chọn cấp CEFR từ A1 đến C2.");
+                var generatedCards = await _gemini.GenerateFlashcardsAsync(name, level, Array.Empty<string>(), 15, cancellationToken);
+                var topic = new Topic
+                {
+                    Id = $"topic-{Guid.NewGuid():N}",
+                    Owner_User_Id = authenticatedUser.Id,
+                    Name = name,
+                    Level = level,
+                    Created_At = DateTime.UtcNow.ToString("O")
+                };
+                _database.AddTopic(topic);
+                var cards = generatedCards.Select(card => ToVocabCard(card, topic.Id, level)).ToList();
+                _database.AddCards(cards);
+                _database.UpdateTopicCardCount(topic.Id);
+                return (new { success = true, topic = _database.GetTopic(topic.Id) }, true);
+            }
+            case "vocab.cards.generate":
+            {
+                var topicId = GetString(payload, "topic_id");
+                var topic = string.IsNullOrWhiteSpace(topicId) ? null : _database.GetTopicForUser(topicId, authenticatedUser.Id);
+                if (topic is null) return Error("Không tìm thấy chủ đề hoặc bạn không có quyền.");
+                var existingCards = _database.GetCardsByTopic(topic.Id);
+                var existingWords = existingCards.Select(card => card.Word_En).ToList();
+                var generatedCards = await _gemini.GenerateFlashcardsAsync(topic.Name, topic.Level ?? "B1", existingWords, 15, cancellationToken);
+                var cards = generatedCards.Select(card => ToVocabCard(card, topic.Id, topic.Level ?? "B1")).ToList();
+                _database.AddCards(cards);
+                _database.UpdateTopicCardCount(topic.Id);
+                return (new { success = true, topic = _database.GetTopic(topic.Id), new_cards = cards, total_cards = existingCards.Count + cards.Count }, true);
+            }
+            case "vocab.cards.list":
+            {
+                var topicId = GetString(payload, "topic_id");
+                if (string.IsNullOrWhiteSpace(topicId) || _database.GetTopicForUser(topicId, authenticatedUser.Id) is null)
+                    return Error("Không tìm thấy chủ đề hoặc bạn không có quyền.");
+                return (new { success = true, cards = _database.GetCardsByTopic(topicId) }, true);
+            }
+            case "vocab.topic.delete":
+            {
+                var topicId = GetString(payload, "topic_id");
+                if (string.IsNullOrWhiteSpace(topicId) || _database.GetTopicForUser(topicId, authenticatedUser.Id) is null)
+                    return Error("Không tìm thấy chủ đề hoặc bạn không có quyền.");
+                _database.DeleteTopic(topicId);
+                return (new { success = true }, true);
+            }
+            case "vocab.card.toggle-learned":
+            {
+                var cardId = GetString(payload, "card_id");
+                if (string.IsNullOrWhiteSpace(cardId) || !_database.IsCardOwnedByUser(cardId, authenticatedUser.Id))
+                    return Error("Không tìm thấy thẻ hoặc bạn không có quyền.");
+                return _database.ToggleCardLearned(cardId) is { } card
+                    ? (new { success = true, card }, true)
+                    : Error("Không tìm thấy thẻ.");
+            }
+            case "vocab.card.review":
+            {
+                var cardId = GetString(payload, "card_id");
+                if (string.IsNullOrWhiteSpace(cardId) || !_database.IsCardOwnedByUser(cardId, authenticatedUser.Id))
+                    return Error("Không tìm thấy thẻ hoặc bạn không có quyền.");
+                var card = _database.UpdateCardReview(cardId,
+                    GetBool(payload, "learned"), GetString(payload, "note"), GetInt(payload, "review_count"),
+                    GetString(payload, "last_reviewed_at"), GetString(payload, "next_review_at"),
+                    GetInt(payload, "interval_days"), GetDouble(payload, "ease_factor"));
+                return card is null ? Error("Không tìm thấy thẻ.") : (new { success = true, card }, true);
+            }
+            default:
+                return Error("Unsupported TCP operation.");
+        }
+    }
+
+    private static VocabCard ToVocabCard(GeneratedVocabCard generated, string topicId, string level) => new()
+    {
+        Id = $"card-{Guid.NewGuid():N}",
+        Topic_Id = topicId,
+        Word_En = generated.Word_En.Trim(),
+        Ipa_En = generated.Ipa_En?.Trim(),
+        Meaning_Vi = generated.Meaning_Vi.Trim(),
+        Example_En = generated.Example_En.Trim(),
+        Example_Meaning_Vi = generated.Example_Meaning_Vi.Trim(),
+        Difficulty = string.IsNullOrWhiteSpace(generated.Difficulty) ? level : generated.Difficulty.Trim().ToUpperInvariant()
+    };
+
+    private User? GetAuthenticatedUser(string? token)
+    {
+        if (!_tokens.TryValidateToken(token, out var userId)) return null;
+        var user = _database.GetUser(userId);
+        return user is { Status: "active" } ? user : null;
+    }
+
+    private static (object Response, bool Accepted) Error(string message) =>
+        (new { success = false, error = message }, false);
+
+    private static string? GetString(JsonElement payload, string name) =>
+        payload.ValueKind == JsonValueKind.Object && payload.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
+
+    private static bool? GetBool(JsonElement payload, string name) =>
+        payload.ValueKind == JsonValueKind.Object && payload.TryGetProperty(name, out var value) && value.ValueKind is JsonValueKind.True or JsonValueKind.False
+            ? value.GetBoolean()
+            : null;
+
+    private static int? GetInt(JsonElement payload, string name) =>
+        payload.ValueKind == JsonValueKind.Object && payload.TryGetProperty(name, out var value) && value.TryGetInt32(out var result)
+            ? result
+            : null;
+
+    private static double? GetDouble(JsonElement payload, string name) =>
+        payload.ValueKind == JsonValueKind.Object && payload.TryGetProperty(name, out var value) && value.TryGetDouble(out var result)
+            ? result
+            : null;
+
+    private static async Task<byte[]> ReadPacketAsync(NetworkStream stream, CancellationToken cancellationToken)
+    {
+        var header = new byte[sizeof(int)];
+        await stream.ReadExactlyAsync(header, cancellationToken);
+        var length = BinaryPrimitives.ReadInt32BigEndian(header);
+        if (length is < 1 or > MaxPacketLength)
+            throw new IOException($"TCP packet length {length} is outside the permitted range.");
+
+        var payload = new byte[length];
+        await stream.ReadExactlyAsync(payload, cancellationToken);
+        return payload;
+    }
+
+    private static async Task WritePacketAsync(NetworkStream stream, byte[] payload, CancellationToken cancellationToken)
+    {
+        if (payload.Length > MaxPacketLength)
+            throw new IOException($"TCP response length {payload.Length} exceeds the permitted limit.");
+
+        var header = new byte[sizeof(int)];
+        BinaryPrimitives.WriteInt32BigEndian(header, payload.Length);
+        await stream.WriteAsync(header, cancellationToken);
+        await stream.WriteAsync(payload, cancellationToken);
+        await stream.FlushAsync(cancellationToken);
+    }
+
+    private sealed class TcpRequest
+    {
+        public string? Operation { get; set; }
+        public string? Token { get; set; }
+        public JsonElement Payload { get; set; }
+    }
+}

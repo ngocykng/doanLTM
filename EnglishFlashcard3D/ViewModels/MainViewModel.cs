@@ -1,5 +1,7 @@
 using System.Collections.ObjectModel;
-using System.Net.Http;
+using System.IO;
+using System.Net.Sockets;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Threading;
@@ -10,12 +12,11 @@ namespace EnglishFlashcard3D.ViewModels;
 
 public class MainViewModel : BaseViewModel
 {
-    private readonly ApiClientService _apiClient;
+    private readonly TcpApplicationClient _apiClient;
+    private readonly TcpMonitorClient _tcpMonitorClient = new();
     private readonly AudioService _mediaAudioService = new();
     private readonly DispatcherTimer _serverHealthTimer;
     private bool _isCheckingServer;
-    private bool _serverMonitorClosed;
-    private App? _app;
     private string _serverUnavailableMessage = string.Empty;
     private string _email = string.Empty;
     private string _password = string.Empty;
@@ -66,9 +67,12 @@ public class MainViewModel : BaseViewModel
     // CÁC TRƯỜNG DÀNH CHO KHẢO THÍ F4
     // ==========================================
     private AuthUser? _selectedExamStudent;
-    private ApiTopic? _selectedExamTopic;
+    private string _studentVocabularySummary = "Chọn sinh viên để tải toàn bộ chủ đề và flashcard của sinh viên đó.";
     private string _examTopicInput = string.Empty;
     private string _examCefrLevel = "B2";
+    private bool _includeListening = true;
+    private int _listeningCount = 4;
+    private double _listeningPoints = 1.0;
     private bool _includeSigns = true;
     private int _signsCount = 2;
     private double _signsPoints = 0.5;
@@ -88,6 +92,8 @@ public class MainViewModel : BaseViewModel
     private bool _isGeneratingExam = false;
 
     private bool _isTakingExam = false;
+    private bool _isSubmittingExam;
+    private bool _isExamPassagePaused;
     private ApiAssignment? _activeTakingAssignment;
     private string _examRemainingTimeText = "45:00";
     private System.Windows.Threading.DispatcherTimer? _examTimer;
@@ -112,12 +118,9 @@ public class MainViewModel : BaseViewModel
 
     public MainViewModel()
     {
-        _apiClient = new ApiClientService();
+        _apiClient = new TcpApplicationClient();
         _serverHealthTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         _serverHealthTimer.Tick += async (_, _) => await CheckServerAvailabilityAsync();
-        _app = Application.Current as App;
-        if (_app is not null)
-            _app.ServerWindowClosed += OnServerWindowClosed;
         _serverHealthTimer.Start();
         _ = CheckServerAvailabilityAsync();
 
@@ -167,6 +170,29 @@ public class MainViewModel : BaseViewModel
         PlayExpertMediaCommand = new RelayCommand(_ => PlayAudioUrl(AssignmentMediaUrl));
         StopAudioCommand = new RelayCommand(_ => { _mediaAudioService.StopMedia(); StatusMessage = "Đã dừng phát âm thanh."; });
         SpeakListeningScriptCommand = new RelayCommand(_ => SpeakListeningScript());
+        SpeakExamPassageCommand = new RelayCommand(p =>
+        {
+            if (p is string passage && !string.IsNullOrWhiteSpace(passage))
+            {
+                _mediaAudioService.SpeakAsync(passage);
+                IsExamPassagePaused = false;
+                StatusMessage = "Đang phát nội dung phần nghe bằng giọng đọc TTS...";
+            }
+        });
+        ToggleExamPassagePauseCommand = new RelayCommand(_ =>
+        {
+            var paused = _mediaAudioService.ToggleSpeakingPause();
+            if (paused.HasValue)
+            {
+                IsExamPassagePaused = paused.Value;
+                StatusMessage = paused.Value ? "Đã tạm dừng bài nghe." : "Đang tiếp tục phát bài nghe.";
+            }
+            else
+            {
+                IsExamPassagePaused = false;
+                StatusMessage = "Bài nghe hiện không phát. Bấm NGHE BÀI NGHE để phát lại.";
+            }
+        });
 
         GenerateExamCommand = new RelayCommand(_ => _ = GenerateExamAsync(), _ => IsRole("expert") && SelectedExamStudent is not null && !IsGeneratingExam);
         SaveExamDraftCommand = new RelayCommand(_ => _ = SaveExamAsync("draft"), _ => IsRole("expert") && GeneratedExam is not null);
@@ -322,6 +348,8 @@ public class MainViewModel : BaseViewModel
                 OnPropertyChanged(nameof(IsListeningSkillSelected));
                 OnPropertyChanged(nameof(IsExamSkillSelected));
                 OnPropertyChanged(nameof(IsNotExamSkillSelected));
+                OnPropertyChanged(nameof(HasSubmittedSelectedExam));
+                OnPropertyChanged(nameof(CanStartSelectedExam));
                 LoadStudentQuizForAssignment(value);
             }
         }
@@ -333,6 +361,9 @@ public class MainViewModel : BaseViewModel
     public bool IsListeningSkillSelected => SelectedAssignment?.Skill.Equals("listening", StringComparison.OrdinalIgnoreCase) == true;
     public bool IsExamSkillSelected => SelectedAssignment?.Skill.Equals("exam", StringComparison.OrdinalIgnoreCase) == true || SelectedAssignment?.Exam_Structure != null;
     public bool IsNotExamSkillSelected => !IsExamSkillSelected;
+    public bool HasSubmittedSelectedExam => IsExamSkillSelected
+        && StudentSubmissions.Any(submission => submission.Assignment_Id == SelectedAssignment?.Id);
+    public bool CanStartSelectedExam => !HasSubmittedSelectedExam;
 
     public ApiSubmission? SelectedSubmission
     {
@@ -417,36 +448,33 @@ public class MainViewModel : BaseViewModel
         private set => SetField(ref _serverUnavailableMessage, value);
     }
 
-    public void StopServerAvailabilityMonitoring()
-    {
-        _serverHealthTimer.Stop();
-        if (_app is not null)
-            _app.ServerWindowClosed -= OnServerWindowClosed;
-    }
-
-    private void OnServerWindowClosed(object? sender, EventArgs e)
-    {
-        _serverMonitorClosed = true;
-        ServerUnavailableMessage = "LỖI: Server chưa được bật. Đã đóng cửa sổ Server; hãy khởi động lại ứng dụng.";
-    }
+    public void StopServerAvailabilityMonitoring() => _serverHealthTimer.Stop();
 
     private async Task CheckServerAvailabilityAsync()
     {
-        if (_serverMonitorClosed || _isCheckingServer) return;
+        if (_isCheckingServer) return;
         _isCheckingServer = true;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
         try
         {
-            var isAvailable = await _apiClient.IsServerAvailableAsync(timeout.Token);
+            var isAvailable = await _tcpMonitorClient.IsAvailableAsync(timeout.Token);
             ServerUnavailableMessage = isAvailable ? string.Empty : "LỖI: Server chưa được bật hoặc đã bị tắt.";
         }
-        catch (HttpRequestException)
+        catch (SocketException)
         {
-            ServerUnavailableMessage = "LỖI: Server chưa được bật hoặc đã bị tắt.";
+            ServerUnavailableMessage = "LỖI: Không kết nối được socket server. Kiểm tra địa chỉ IP và cổng TCP.";
         }
-        catch (TaskCanceledException)
+        catch (OperationCanceledException)
         {
             ServerUnavailableMessage = "LỖI: Server chưa phản hồi. Vui lòng kiểm tra cửa sổ Server.";
+        }
+        catch (IOException)
+        {
+            ServerUnavailableMessage = "LỖI: Server trả gói tin TCP không hợp lệ.";
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            ServerUnavailableMessage = "LỖI: Không đọc được phản hồi TCP từ server.";
         }
         finally
         {
@@ -545,6 +573,18 @@ public class MainViewModel : BaseViewModel
     public ICommand PlayExpertMediaCommand { get; }
     public ICommand StopAudioCommand { get; }
     public ICommand SpeakListeningScriptCommand { get; }
+    public ICommand SpeakExamPassageCommand { get; }
+    public ICommand ToggleExamPassagePauseCommand { get; }
+    public bool IsExamPassagePaused
+    {
+        get => _isExamPassagePaused;
+        private set
+        {
+            if (SetField(ref _isExamPassagePaused, value))
+                OnPropertyChanged(nameof(ExamPassagePauseButtonText));
+        }
+    }
+    public string ExamPassagePauseButtonText => IsExamPassagePaused ? "▶ TIẾP TỤC" : "⏸ TẠM DỪNG";
 
     // ==========================================
     // PROPERTIES DÀNH CHO KHẢO THÍ F4
@@ -561,9 +601,12 @@ public class MainViewModel : BaseViewModel
             }
         }
     }
-    public ApiTopic? SelectedExamTopic { get => _selectedExamTopic; set => SetField(ref _selectedExamTopic, value); }
+    public string StudentVocabularySummary { get => _studentVocabularySummary; private set => SetField(ref _studentVocabularySummary, value); }
     public string ExamTopicInput { get => _examTopicInput; set => SetField(ref _examTopicInput, value); }
     public string ExamCefrLevel { get => _examCefrLevel; set => SetField(ref _examCefrLevel, value); }
+    public bool IncludeListening { get => _includeListening; set => SetField(ref _includeListening, value); }
+    public int ListeningCount { get => _listeningCount; set => SetField(ref _listeningCount, value); }
+    public double ListeningPoints { get => _listeningPoints; set => SetField(ref _listeningPoints, value); }
     public bool IncludeSigns { get => _includeSigns; set => SetField(ref _includeSigns, value); }
     public int SignsCount { get => _signsCount; set => SetField(ref _signsCount, value); }
     public double SignsPoints { get => _signsPoints; set => SetField(ref _signsPoints, value); }
@@ -666,17 +709,23 @@ public class MainViewModel : BaseViewModel
             RegisterName = string.Empty;
             Password = string.Empty;
             StatusMessage = $"Xin chào {result.User.Name}";
-            await RunBusyAsync("Đang tải dữ liệu học tập...", async () =>
+            if (IsStudent)
             {
-                if (IsStudent) await LoadTopicsAsync();
-                if (IsAssessmentUser) await LoadF4Async();
-                if (IsAdmin) await LoadAdminAsync();
-            });
+                await RunBusyAsync("Đang tải dữ liệu học tập qua TCP...", LoadTopicsAsync);
+            }
+            else if (IsAdmin)
+            {
+                await RunBusyAsync("Đang tải dữ liệu quản trị qua TCP...", LoadAdminAsync);
+            }
+            else if (IsExpert)
+            {
+                await RunBusyAsync("Đang tải dữ liệu sinh viên qua TCP...", LoadF4Async);
+            }
         }
         catch
         {
             IsLoggedIn = false;
-            StatusMessage = "Không kết nối được API. Hãy chạy BilingualVocabApi trước.";
+            StatusMessage = "Không kết nối được server TCP. Hãy chạy server và kiểm tra IP/cổng.";
         }
     }
     private async Task LoadTopicsAsync()
@@ -718,22 +767,22 @@ public class MainViewModel : BaseViewModel
         IsTopicBusy = true;
         try
         {
-            StatusMessage = $"Đang tạo bộ từ vựng cho «{NewTopicName.Trim()}»...";
+            StatusMessage = $"Đang tạo chủ đề «{NewTopicName.Trim()}» qua TCP...";
             TopicDeck? topic = null;
-            await RunBusyAsync($"Gemini AI đang tạo 15 thẻ từ vựng cho «{NewTopicName.Trim()}»...", async () =>
+            await RunBusyAsync($"Server đang tạo chủ đề «{NewTopicName.Trim()}»...", async () =>
             {
                 topic = await _apiClient.GenerateTopicAsync(NewTopicName.Trim(), SelectedCefr, CurrentUser.Id);
             });
             if (topic is null)
             {
-                throw new InvalidOperationException("API không trả về chủ đề.");
+                throw new InvalidOperationException("Server TCP không trả về chủ đề.");
             }
 
             Topics.Insert(0, topic);
             ReindexTopics();
             SelectedTopic = topic;
             NewTopicName = string.Empty;
-            StatusMessage = "Đã tạo bộ từ vựng bằng Gemini.";
+            StatusMessage = $"Gemini đã tạo chủ đề «{topic.Name}» cùng {topic.CardCount} flashcard qua server TCP.";
             await OpenSelectedTopicAsync();
             CurrentNavPage = "Flashcards";
         }
@@ -946,36 +995,43 @@ public class MainViewModel : BaseViewModel
 
             if (IsRole("expert"))
             {
-                var assignmentsTask = _apiClient.GetExpertAssignmentsAsync();
-                var submissionsTask = _apiClient.GetExpertSubmissionsAsync();
                 var usersTask = _apiClient.GetUsersAsync();
                 var progressTask = _apiClient.GetStudentsProgressAsync();
-                var consultsTask = _apiClient.GetExpertConsultationsAsync();
-                await Task.WhenAll(assignmentsTask, submissionsTask, usersTask, progressTask, consultsTask);
+                var assignmentsTask = _apiClient.GetExpertAssignmentsAsync(CurrentUser?.Id);
+                var submissionsTask = _apiClient.GetExpertSubmissionsAsync();
+                await Task.WhenAll(usersTask, progressTask, assignmentsTask, submissionsTask);
 
-                foreach (var item in assignmentsTask.Result) Assignments.Add(item);
-                foreach (var item in submissionsTask.Result) Submissions.Add(item);
+                foreach (var assignment in await assignmentsTask)
+                    Assignments.Add(assignment);
+                foreach (var submission in await submissionsTask)
+                    Submissions.Add(submission);
+                var previousSubmissionId = SelectedSubmission?.Id;
+                SelectedSubmission = Submissions.FirstOrDefault(submission => submission.Id == previousSubmissionId)
+                    ?? Submissions.FirstOrDefault();
 
                 StudentsList.Clear();
-                foreach (var u in usersTask.Result.Where(u => u.Role.Equals("student", StringComparison.OrdinalIgnoreCase)))
+                foreach (var user in await usersTask)
                 {
-                    StudentsList.Add(u);
+                    if (user.Role.Equals("student", StringComparison.OrdinalIgnoreCase))
+                        StudentsList.Add(user);
                 }
+                if (SelectedExamStudent is null || StudentsList.All(user => user.Id != SelectedExamStudent.Id))
+                    SelectedExamStudent = StudentsList.FirstOrDefault();
 
                 var previousStudentId = SelectedProgressStudent?.User?.Id;
-                foreach (var p in progressTask.Result) StudentProgressList.Add(p);
-                SelectedProgressStudent = StudentProgressList.FirstOrDefault(p => p.User?.Id == previousStudentId)
+                foreach (var progress in await progressTask)
+                    StudentProgressList.Add(progress);
+                SelectedProgressStudent = StudentProgressList.FirstOrDefault(item => item.User?.Id == previousStudentId)
                     ?? StudentProgressList.FirstOrDefault();
 
-                foreach (var c in consultsTask.Result) Consultations.Add(c);
+                StatusMessage = $"Đã tải {StudentsList.Count} sinh viên, {StudentProgressList.Count} hồ sơ tiến độ, {Assignments.Count} bài tập và {Submissions.Count} bài nộp qua TCP. Tư vấn chưa hỗ trợ TCP.";
                 RaiseCommandStates();
             }
             else if (IsRole("student"))
             {
                 var assignmentsTask = _apiClient.GetStudentAssignmentsAsync();
-                var submissionsTask = _apiClient.GetStudentSubmissionsAsync();
-                var consultsTask = _apiClient.GetStudentConsultationsAsync(CurrentUser?.Id);
-                await Task.WhenAll(assignmentsTask, submissionsTask, consultsTask);
+                var submissionsTask = _apiClient.GetStudentSubmissionsAsync(CurrentUser?.Id);
+                await Task.WhenAll(assignmentsTask, submissionsTask);
 
                 foreach (var item in assignmentsTask.Result) Assignments.Add(item);
                 foreach (var item in submissionsTask.Result)
@@ -983,11 +1039,16 @@ public class MainViewModel : BaseViewModel
                     Submissions.Add(item);
                     StudentSubmissions.Add(item);
                 }
-                foreach (var c in consultsTask.Result) Consultations.Add(c);
+                OnPropertyChanged(nameof(HasSubmittedSelectedExam));
+                OnPropertyChanged(nameof(CanStartSelectedExam));
                 RefreshGamificationStats();
+                StatusMessage = $"Đã tải {Assignments.Count} đề và {StudentSubmissions.Count} bài nộp qua TCP. Tư vấn hiện chưa hỗ trợ TCP.";
             }
         }
-        catch { StatusMessage = "Không tải được dữ liệu khảo thí."; }
+        catch (Exception ex) when (ex is IOException or SocketException or JsonException or OperationCanceledException or NotSupportedException)
+        {
+            StatusMessage = $"Không tải được dữ liệu: {ex.Message}";
+        }
     }
 
     private string? BuildReadingQuizJson()
@@ -1129,9 +1190,9 @@ public class MainViewModel : BaseViewModel
             if (!ok) { StatusMessage = "Tạo bài tập thất bại."; return; }
             ClearAssignmentForm();
             await LoadF4Async();
-            StatusMessage = "Đã tạo bài tập mới thành công.";
+            StatusMessage = "Đã tạo bài tập mới thành công qua TCP.";
         }
-        catch { StatusMessage = "Không kết nối được API để tạo bài."; }
+        catch (Exception ex) { StatusMessage = $"Không tạo được bài qua TCP: {ex.Message}"; }
     }
 
     private async Task UpdateAssignmentAsync()
@@ -1167,7 +1228,7 @@ public class MainViewModel : BaseViewModel
             await LoadF4Async();
             StatusMessage = "Đã cập nhật bài tập thành công.";
         }
-        catch { StatusMessage = "Không kết nối được API để cập nhật bài."; }
+        catch (Exception ex) { StatusMessage = $"Không cập nhật được bài qua TCP: {ex.Message}"; }
     }
 
     private void PrepareEditAssignment()
@@ -1234,7 +1295,7 @@ public class MainViewModel : BaseViewModel
                 StatusMessage = "Xóa bài tập thất bại.";
             }
         }
-        catch { StatusMessage = "Lỗi khi gọi API xóa bài tập."; }
+        catch (Exception ex) { StatusMessage = $"Không xóa được bài tập qua TCP: {ex.Message}"; }
     }
 
     private async Task SubmitWorkAsync()
@@ -1384,23 +1445,32 @@ public class MainViewModel : BaseViewModel
 
     private async Task LoadAdminAsync()
     {
+        var usersLoaded = false;
         try
         {
-            var statsTask = _apiClient.GetAdminStatsAsync();
             var usersTask = _apiClient.GetUsersAsync();
+            var statsTask = _apiClient.GetAdminStatsAsync();
             var logsTask = _apiClient.GetApiLogsAsync();
-            var curriculumTask = _apiClient.GetCurriculumAsync();
-            var aiTask = _apiClient.GetAiConfigAsync();
-            await Task.WhenAll(statsTask, usersTask, logsTask, curriculumTask, aiTask);
 
-            AdminStats = statsTask.Result; OnPropertyChanged(nameof(AdminStats));
-            AdminSummary = $"Sinh viên: {AdminStats.Total_Students} | Chuyên gia: {AdminStats.Total_Experts} | Chủ đề: {AdminStats.Total_Topics} | Thẻ: {AdminStats.Total_Cards} | Bài tập: {AdminStats.Total_Assignments} | Bài nộp: {AdminStats.Total_Submissions} | API calls: {AdminStats.Total_Api_Calls}";
-            Users.Clear(); foreach (var u in usersTask.Result) Users.Add(u);
-            ApiLogs.Clear(); foreach (var log in logsTask.Result) ApiLogs.Add(log);
-            Curriculum.Clear(); foreach (var topic in curriculumTask.Result) Curriculum.Add(topic);
-            AiConfig = aiTask.Result;
+            var users = await usersTask;
+            Users.Clear();
+            foreach (var user in users) Users.Add(user);
+            usersLoaded = true;
+
+            await Task.WhenAll(statsTask, logsTask);
+            AdminStats = await statsTask;
+            OnPropertyChanged(nameof(AdminStats));
+            AdminSummary = $"Sinh viên: {AdminStats.Total_Students} | Chuyên gia: {AdminStats.Total_Experts} | Chủ đề: {AdminStats.Total_Topics} | Thẻ: {AdminStats.Total_Cards} | Bài tập: {AdminStats.Total_Assignments} | Bài nộp: {AdminStats.Total_Submissions} | Giao dịch: {AdminStats.Total_Api_Calls}";
+            ApiLogs.Clear();
+            foreach (var log in await logsTask) ApiLogs.Add(log);
+            StatusMessage = "Đã tải danh sách người dùng và dữ liệu quản trị qua TCP. Cấu hình AI và chương trình học chưa hỗ trợ TCP.";
         }
-        catch { StatusMessage = "Không tải được dữ liệu quản trị."; }
+        catch (Exception ex) when (ex is IOException or SocketException or JsonException or OperationCanceledException)
+        {
+            StatusMessage = usersLoaded
+                ? $"Danh sách người dùng đã tải, nhưng một phần dữ liệu quản trị bị lỗi: {ex.Message}"
+                : $"Không tải được danh sách người dùng qua TCP: {ex.Message}";
+        }
     }
 
     private async Task SaveUserAsync()
@@ -1450,14 +1520,28 @@ public class MainViewModel : BaseViewModel
     private async Task LoadStudentTopicsAsync()
     {
         StudentTopics.Clear();
-        if (SelectedExamStudent is null) return;
+        if (SelectedExamStudent is null)
+        {
+            StudentVocabularySummary = "Chọn sinh viên để tải toàn bộ chủ đề và flashcard của sinh viên đó.";
+            return;
+        }
+
+        var studentId = SelectedExamStudent.Id;
+        StudentVocabularySummary = "Đang tải toàn bộ chủ đề và flashcard của sinh viên...";
         try
         {
-            var topics = await _apiClient.GetStudentTopicsForExpertAsync(SelectedExamStudent.Id);
-            foreach (var t in topics) StudentTopics.Add(t);
-            SelectedExamTopic = StudentTopics.FirstOrDefault();
+            var topics = await _apiClient.GetStudentTopicsForExpertAsync(studentId);
+            if (SelectedExamStudent?.Id != studentId) return;
+            foreach (var topic in topics) StudentTopics.Add(topic);
+            var totalCards = StudentTopics.Sum(topic => topic.CardCount);
+            StudentVocabularySummary = $"AI sẽ dùng toàn bộ {StudentTopics.Count} chủ đề và {totalCards} flashcard của sinh viên được chọn.";
         }
-        catch { StatusMessage = "Không tải được chủ đề của sinh viên."; }
+        catch (Exception ex) when (ex is IOException or SocketException or JsonException or OperationCanceledException or NotSupportedException)
+        {
+            if (SelectedExamStudent?.Id != studentId) return;
+            StudentVocabularySummary = "Không tải được dữ liệu từ vựng của sinh viên.";
+            StatusMessage = $"Không tải được chủ đề của sinh viên: {ex.Message}";
+        }
     }
 
     private async Task GenerateExamAsync()
@@ -1467,13 +1551,16 @@ public class MainViewModel : BaseViewModel
         StatusMessage = "Đang sinh đề thi bằng AI...";
         try
         {
-            var topicIds = SelectedExamTopic is not null ? new List<string> { SelectedExamTopic.Id } : StudentTopics.Select(t => t.Id).ToList();
+            var topicIds = StudentTopics.Select(topic => topic.Id).ToList();
             var req = new ExamGenerationRequestDto
             {
                 Student_Id = SelectedExamStudent.Id,
                 Topic_Ids = topicIds,
                 Custom_Topic = string.IsNullOrWhiteSpace(ExamTopicInput) ? null : ExamTopicInput.Trim(),
                 Cefr_Level = ExamCefrLevel,
+                Include_Listening = IncludeListening,
+                Listening_Count = ListeningCount,
+                Listening_Points = ListeningPoints,
                 Include_Signs = IncludeSigns,
                 Signs_Count = SignsCount,
                 Signs_Points = SignsPoints,
@@ -1504,11 +1591,11 @@ public class MainViewModel : BaseViewModel
     {
         if (GeneratedExam is null) return;
         var title = GeneratedExam.Exam_Title;
-        var topicIds = SelectedExamTopic is not null ? new List<string> { SelectedExamTopic.Id } : StudentTopics.Select(t => t.Id).ToList();
+        var topicIds = StudentTopics.Select(topic => topic.Id).ToList();
         var topicNames = new List<string>();
         if (!string.IsNullOrWhiteSpace(ExamTopicInput))
             topicNames.Add(ExamTopicInput.Trim());
-        var selectedNames = SelectedExamTopic is not null ? new List<string> { SelectedExamTopic.Name } : StudentTopics.Select(t => t.Name).ToList();
+        var selectedNames = StudentTopics.Select(topic => topic.Name);
         foreach (var name in selectedNames)
         {
             if (!string.IsNullOrWhiteSpace(name) && !topicNames.Contains(name, StringComparer.OrdinalIgnoreCase))
@@ -1528,7 +1615,7 @@ public class MainViewModel : BaseViewModel
             }
             else StatusMessage = "Lưu đề thi thất bại.";
         }
-        catch { StatusMessage = "Không kết nối được API để lưu đề thi."; }
+        catch (Exception ex) { StatusMessage = $"Không lưu/giao được đề thi qua TCP: {ex.Message}"; }
     }
 
     private async Task PublishSelectedAssignmentAsync()
@@ -1543,7 +1630,7 @@ public class MainViewModel : BaseViewModel
             }
             else StatusMessage = "Giao đề thất bại.";
         }
-        catch { StatusMessage = "Không kết nối được API."; }
+        catch (Exception ex) { StatusMessage = $"Không giao được đề qua TCP: {ex.Message}"; }
     }
 
     private async Task ToggleShowAnswersAsync()
@@ -1558,62 +1645,91 @@ public class MainViewModel : BaseViewModel
                 StatusMessage = newValue ? "Sinh viên sẽ thấy đáp án đúng khi xem kết quả." : "Đã ẩn đáp án đúng khỏi sinh viên.";
             }
         }
-        catch { StatusMessage = "Không cập nhật được cài đặt xem đáp án."; }
+        catch (Exception ex) { StatusMessage = $"Không cập nhật được cài đặt đáp án qua TCP: {ex.Message}"; }
     }
 
     private async Task StartExamAsync()
     {
         if (SelectedAssignment is null) return;
-        var fullAssignment = await _apiClient.GetStudentAssignmentDetailAsync(SelectedAssignment.Id);
-        if (fullAssignment?.Exam_Structure is null) { StatusMessage = "Đề thi này chưa có cấu trúc câu hỏi."; return; }
-
-        ActiveTakingAssignment = fullAssignment;
-        ExamTakingSections.Clear();
-        ExamAnswerGrid.Clear();
-
-        foreach (var sec in fullAssignment.Exam_Structure.Sections)
+        var previousSubmission = StudentSubmissions.FirstOrDefault(submission =>
+            submission.Assignment_Id == SelectedAssignment.Id);
+        if (previousSubmission is not null)
         {
-            var secItem = new ExamTakingSectionItem
-            {
-                SectionId = sec.Section_Id,
-                SectionNumber = sec.Section_Number,
-                SectionType = sec.Section_Type,
-                Title = sec.Title,
-                Instructions = sec.Instructions,
-                Points = sec.Points,
-                Passage = sec.Passage
-            };
-            foreach (var q in sec.Questions)
-            {
-                var qItem = new ExamTakingQuestionItem(q, sec.Section_Type, sec.Section_Id);
-                qItem.AnswerChanged += (qi, ans) =>
-                {
-                    var gridItem = ExamAnswerGrid.FirstOrDefault(g => g.QuestionNumber == qi.QuestionNumber);
-                    if (gridItem is not null) gridItem.Answer = string.IsNullOrWhiteSpace(ans) ? "..." : ans;
-                };
-                secItem.Questions.Add(qItem);
-                ExamAnswerGrid.Add(new ExamAnswerGridItem { QuestionNumber = q.Question_Number, Answer = "..." });
-            }
-            ExamTakingSections.Add(secItem);
+            MessageBox.Show(
+                "Bạn đã làm bài này rồi. Hãy xem điểm của mình.",
+                "Đã hoàn thành bài thi", MessageBoxButton.OK, MessageBoxImage.Information);
+            SelectedSubmission = previousSubmission;
+            CurrentNavPage = "Results";
+            return;
         }
 
-        _examRemainingSeconds = fullAssignment.Duration_Minutes * 60;
-        ExamRemainingTimeText = FormatTime(_examRemainingSeconds);
-        _examTimer?.Stop();
-        _examTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        _examTimer.Tick += (_, _) =>
+        try
         {
-            _examRemainingSeconds--;
-            ExamRemainingTimeText = FormatTime(_examRemainingSeconds);
-            if (_examRemainingSeconds <= 0)
+            var fullAssignment = await _apiClient.GetStudentAssignmentDetailAsync(SelectedAssignment.Id);
+            if (fullAssignment?.Exam_Structure is null)
             {
-                _examTimer.Stop();
-                _ = SubmitExamAsync(true);
+                StatusMessage = "Đề thi này chưa có cấu trúc câu hỏi.";
+                return;
             }
-        };
-        _examTimer.Start();
-        IsTakingExam = true;
-        StatusMessage = $"Bắt đầu làm bài: {fullAssignment.Title} ({fullAssignment.Duration_Minutes} phút)";
+
+            ActiveTakingAssignment = fullAssignment;
+            ExamTakingSections.Clear();
+            ExamAnswerGrid.Clear();
+
+            foreach (var sec in fullAssignment.Exam_Structure.Sections)
+            {
+                var secItem = new ExamTakingSectionItem
+                {
+                    SectionId = sec.Section_Id,
+                    SectionNumber = sec.Section_Number,
+                    SectionType = sec.Section_Type,
+                    Title = sec.Title,
+                    Instructions = sec.Instructions,
+                    Points = sec.Points,
+                    Passage = sec.Passage
+                };
+                foreach (var q in sec.Questions)
+                {
+                    var qItem = new ExamTakingQuestionItem(q, sec.Section_Type, sec.Section_Id);
+                    qItem.AnswerChanged += (qi, ans) =>
+                    {
+                        var gridItem = ExamAnswerGrid.FirstOrDefault(g =>
+                            g.SectionId == qi.SectionId && g.QuestionNumber == qi.QuestionNumber);
+                        if (gridItem is not null) gridItem.Answer = string.IsNullOrWhiteSpace(ans) ? "..." : ans;
+                    };
+                    secItem.Questions.Add(qItem);
+                    ExamAnswerGrid.Add(new ExamAnswerGridItem
+                    {
+                        SectionId = sec.Section_Id,
+                        QuestionNumber = q.Question_Number,
+                        Answer = "..."
+                    });
+                }
+                ExamTakingSections.Add(secItem);
+            }
+
+            _examRemainingSeconds = fullAssignment.Duration_Minutes * 60;
+            ExamRemainingTimeText = FormatTime(_examRemainingSeconds);
+            _examTimer?.Stop();
+            _examTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            _examTimer.Tick += (_, _) =>
+            {
+                _examRemainingSeconds--;
+                ExamRemainingTimeText = FormatTime(_examRemainingSeconds);
+                if (_examRemainingSeconds <= 0)
+                {
+                    _examTimer.Stop();
+                    _ = SubmitExamAsync(true);
+                }
+            };
+            _examTimer.Start();
+            IsTakingExam = true;
+            StatusMessage = $"Bắt đầu làm bài: {fullAssignment.Title} ({fullAssignment.Duration_Minutes} phút)";
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Không mở được đề thi qua TCP: {ex.Message}";
+        }
     }
 
     private static string FormatTime(int totalSeconds)
@@ -1624,13 +1740,18 @@ public class MainViewModel : BaseViewModel
 
     private async Task SubmitExamAsync(bool forceSubmit)
     {
-        if (ActiveTakingAssignment is null) return;
-        var answers = new Dictionary<int, string>();
-        foreach (var sec in ExamTakingSections)
-            foreach (var q in sec.Questions)
-                answers[q.QuestionNumber] = q.SelectedAnswer;
+        if (ActiveTakingAssignment is null || _isSubmittingExam) return;
+        var answers = ExamTakingSections
+            .SelectMany(section => section.Questions.Select(question => new ApiExamAnswerSubmission
+            {
+                Section_Id = section.SectionId,
+                Question_Number = question.QuestionNumber,
+                Selected_Answer = question.SelectedAnswer
+            }))
+            .ToList();
 
-        int unanswered = answers.Values.Count(v => string.IsNullOrWhiteSpace(v) || v == "...");
+        int unanswered = answers.Count(answer =>
+            string.IsNullOrWhiteSpace(answer.Selected_Answer) || answer.Selected_Answer == "...");
         if (!forceSubmit && unanswered > 0)
         {
             var msg = MessageBox.Show(
@@ -1639,6 +1760,7 @@ public class MainViewModel : BaseViewModel
             if (msg != MessageBoxResult.Yes) return;
         }
 
+        _isSubmittingExam = true;
         _examTimer?.Stop();
         int durationSpent = (ActiveTakingAssignment.Duration_Minutes * 60) - _examRemainingSeconds;
 
@@ -1646,21 +1768,36 @@ public class MainViewModel : BaseViewModel
         {
             var result = await _apiClient.SubmitExamAsync(ActiveTakingAssignment.Id, answers, Math.Max(1, durationSpent / 60));
             IsTakingExam = false;
+            _mediaAudioService.StopSpeaking();
+            IsExamPassagePaused = false;
             ExamTakingSections.Clear();
             ExamAnswerGrid.Clear();
             ActiveTakingAssignment = null;
             await LoadF4Async();
             if (result is not null)
-                StatusMessage = $"Nộp bài thành công! Điểm tự động: {result.Auto_Score:F2}/{result.Score:F2}";
+                StatusMessage = $"Nộp bài thành công! Điểm tự động: {result.Auto_Score ?? result.Score ?? 0:F2}/{result.Score ?? 0:F2}";
             else
                 StatusMessage = "Nộp bài thành công!";
         }
-        catch { StatusMessage = "Lỗi khi nộp bài. Vui lòng thử lại."; }
+        catch (Exception ex)
+        {
+            StatusMessage = ex is TcpRequestException
+                ? ex.Message
+                : $"Lỗi khi nộp bài qua TCP: {ex.Message}";
+            if (_examRemainingSeconds > 0 && IsTakingExam)
+                _examTimer?.Start();
+        }
+        finally
+        {
+            _isSubmittingExam = false;
+        }
     }
 
     private void CancelExam()
     {
         _examTimer?.Stop();
+        _mediaAudioService.StopSpeaking();
+        IsExamPassagePaused = false;
         IsTakingExam = false;
         ExamTakingSections.Clear();
         ExamAnswerGrid.Clear();

@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Windows;
 using System.Windows.Input;
 using EnglishFlashcard3D.ViewModels;
 
@@ -109,12 +110,15 @@ public class ExamTakingSectionItem
     public string Instructions { get; set; } = string.Empty;
     public double Points { get; set; }
     public string? Passage { get; set; }
+    public bool IsListeningSection => SectionType.Equals("listening", StringComparison.OrdinalIgnoreCase);
+    public Visibility PassageVisibility => IsListeningSection || string.IsNullOrWhiteSpace(Passage) ? Visibility.Collapsed : Visibility.Visible;
     public ObservableCollection<ExamTakingQuestionItem> Questions { get; } = new();
 }
 
 public class ExamAnswerGridItem : BaseViewModel
 {
     public int QuestionNumber { get; set; }
+    public string SectionId { get; set; } = string.Empty;
     private string _answer = "...";
     public string Answer
     {

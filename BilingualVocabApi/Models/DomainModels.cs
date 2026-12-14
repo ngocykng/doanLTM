@@ -125,7 +125,7 @@ public class ExamSection
 {
     public string Section_Id { get; set; } = string.Empty;
     public string Section_Number { get; set; } = "I"; // I, II, III, IV
-    public string Section_Type { get; set; } = "vocabulary"; // warnings, cloze, word_ordering, vocabulary
+    public string Section_Type { get; set; } = "vocabulary"; // listening, warnings, cloze, word_ordering, vocabulary
     public string Title { get; set; } = string.Empty; // e.g. "III. WARNINGS – CAUTION SIGNS (0.5pt)"
     public string Instructions { get; set; } = string.Empty;
     public double Points { get; set; } = 1.0;
@@ -150,6 +150,9 @@ public class StudentExamAnswer
 {
     public int Question_Number { get; set; }
     public string Section_Id { get; set; } = string.Empty;
+    public string Section_Title { get; set; } = string.Empty;
+    public string Question_Text { get; set; } = string.Empty;
+    public List<string> Options { get; set; } = new();
     public string Selected_Answer { get; set; } = string.Empty;
     public string? Correct_Answer { get; set; }
     public bool Is_Correct { get; set; }
@@ -163,6 +166,9 @@ public class ExamGenerationRequestDto
     public List<string> Topic_Ids { get; set; } = new();
     public string? Custom_Topic { get; set; }
     public string Cefr_Level { get; set; } = "B2";
+    public bool Include_Listening { get; set; } = true;
+    public int Listening_Count { get; set; } = 4;
+    public double Listening_Points { get; set; } = 1.0;
     public bool Include_Signs { get; set; } = true;
     public int Signs_Count { get; set; } = 2;
     public double Signs_Points { get; set; } = 0.5;
@@ -180,10 +186,17 @@ public class ExamGenerationRequestDto
     public bool Show_Answers { get; set; } = false;
 }
 
+public class ExamAnswerSubmissionDto
+{
+    public string Section_Id { get; set; } = string.Empty;
+    public int Question_Number { get; set; }
+    public string Selected_Answer { get; set; } = string.Empty;
+}
+
 public class ExamSubmissionDto
 {
     public string Assignment_Id { get; set; } = string.Empty;
-    public Dictionary<int, string> Answers { get; set; } = new();
+    public List<ExamAnswerSubmissionDto> Answers { get; set; } = new();
     public int? Duration_Spent { get; set; }
 }
 

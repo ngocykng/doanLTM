@@ -1,5 +1,8 @@
 using System.Text.Json;
 using BilingualVocabApi.Models;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 namespace BilingualVocabApi.Services;
 
@@ -18,7 +21,7 @@ public class JsonDatabase
     private DatabaseSchema _data;
     public string StorageMode { get; private set; } = "JSON";
 
-    public JsonDatabase(IWebHostEnvironment env, IConfiguration configuration, ILogger<JsonDatabase> logger)
+    public JsonDatabase(IHostEnvironment env, IConfiguration configuration, ILogger<JsonDatabase> logger)
     {
         _dbPath = Path.Combine(env.ContentRootPath, "vocab_database.json");
         _mysql = new MySqlPersistence(configuration, env);
@@ -50,7 +53,7 @@ public class JsonDatabase
         }
         else
         {
-            throw new InvalidOperationException($"MySQL is required but unavailable. API startup stopped to prevent writing data to JSON. {error}");
+            throw new InvalidOperationException($"MySQL is required but unavailable. TCP server startup stopped to prevent writing data to JSON. {error}");
         }
 
         EnsureFixedAdmin();
@@ -442,6 +445,8 @@ public class JsonDatabase
             s.Show_Answers = assign?.Show_Answers ?? false;
             if (s.Exam_Review is null && assign?.Exam_Structure is not null)
                 s.Exam_Review = assign.Exam_Structure;
+            if (assign?.Exam_Structure is not null)
+                PopulateExamAnswerQuestions(s, assign.Exam_Structure);
             return s;
         }).ToList();
     }
@@ -452,6 +457,13 @@ public class JsonDatabase
         return list.Select(s => SanitizeSubmissionForStudent(s)).ToList();
     }
 
+    public List<Submission> GetSubmissionsForExpert(string expertId)
+    {
+        return GetSubmissions()
+            .Where(submission => GetAssignment(submission.Assignment_Id)?.Expert_Id == expertId)
+            .ToList();
+    }
+
     public Submission? GetSanitizedSubmissionForStudent(string id, string studentId)
     {
         var s = _data.Submissions.FirstOrDefault(x => x.Id == id && x.Student_Id == studentId);
@@ -459,12 +471,30 @@ public class JsonDatabase
         return SanitizeSubmissionForStudent(s);
     }
 
+    private static void PopulateExamAnswerQuestions(Submission submission, ExamStructure exam)
+    {
+        foreach (var answer in submission.Exam_Answers)
+        {
+            var section = exam.Sections.FirstOrDefault(item => item.Section_Id == answer.Section_Id)
+                ?? exam.Sections.FirstOrDefault(item => item.Questions.Any(question => question.Question_Number == answer.Question_Number));
+            var question = section?.Questions.FirstOrDefault(item => item.Question_Number == answer.Question_Number);
+            if (section is null || question is null) continue;
+            answer.Section_Title = section.Title;
+            answer.Question_Text = question.Question_Text;
+            answer.Options = question.Options;
+        }
+    }
+
     private Submission SanitizeSubmissionForStudent(Submission source)
     {
         var copy = JsonSerializer.Deserialize<Submission>(JsonSerializer.Serialize(source))!;
         var assign = GetAssignment(copy.Assignment_Id);
-        bool showAnswers = assign?.Show_Answers == true;
+        bool isSubmittedExam = copy.Skill.Equals("exam", StringComparison.OrdinalIgnoreCase)
+            && copy.Status.Equals("submitted", StringComparison.OrdinalIgnoreCase);
+        bool showAnswers = assign?.Show_Answers == true || isSubmittedExam;
         copy.Show_Answers = showAnswers;
+        if (assign?.Exam_Structure is not null)
+            PopulateExamAnswerQuestions(copy, assign.Exam_Structure);
 
         if (showAnswers)
         {
@@ -497,6 +527,17 @@ public class JsonDatabase
         return s;
     }
 
+    public Submission? AddExamSubmissionOnce(Submission submission)
+    {
+        lock (_sync)
+        {
+            if (_data.Submissions.Any(existing => existing.Assignment_Id == submission.Assignment_Id
+                && existing.Student_Id == submission.Student_Id))
+                return null;
+            return AddSubmission(submission);
+        }
+    }
+
     public Submission AddSubmission(Submission submission)
     {
         lock (_sync)
@@ -510,17 +551,21 @@ public class JsonDatabase
                 var gradedAnswers = new List<StudentExamAnswer>();
                 var sectionPoints = new Dictionary<string, double>();
 
-                var submittedDict = submission.Exam_Answers?
-                    .ToDictionary(a => a.Question_Number, a => a.Selected_Answer?.Trim() ?? "")
-                    ?? new Dictionary<int, string>();
+                var submittedAnswerList = submission.Exam_Answers ?? new List<StudentExamAnswer>();
+                var submittedAnswers = submittedAnswerList
+                    .GroupBy(answer => (answer.Section_Id, answer.Question_Number))
+                    .ToDictionary(group => group.Key, group => group.First());
 
                 foreach (var section in assign.Exam_Structure.Sections)
                 {
                     double secEarned = 0;
                     foreach (var q in section.Questions)
                     {
-                        submittedDict.TryGetValue(q.Question_Number, out var studentAns);
-                        studentAns ??= "";
+                        submittedAnswers.TryGetValue((section.Section_Id, q.Question_Number), out var submittedAnswer);
+                        if (submittedAnswer is null)
+                            submittedAnswer = submittedAnswerList.FirstOrDefault(answer =>
+                                answer.Question_Number == q.Question_Number && string.IsNullOrWhiteSpace(answer.Section_Id));
+                        var studentAns = submittedAnswer?.Selected_Answer?.Trim() ?? "";
 
                         bool isCorrect = false;
                         if (section.Section_Type.Equals("word_ordering", StringComparison.OrdinalIgnoreCase))
@@ -544,6 +589,9 @@ public class JsonDatabase
                         {
                             Question_Number = q.Question_Number,
                             Section_Id = section.Section_Id,
+                            Section_Title = section.Title,
+                            Question_Text = q.Question_Text,
+                            Options = q.Options,
                             Selected_Answer = studentAns,
                             Correct_Answer = q.Correct_Answer,
                             Is_Correct = isCorrect,
@@ -674,7 +722,10 @@ public class JsonDatabase
     }
     public AiConfig UpdateAiConfig(AiConfig cfg) { lock (_sync) { _data.Ai_Config = cfg; Save("ai_config"); return _data.Ai_Config; } }
 
-    public List<ApiLog> GetApiLogs(int limit = 50) => _data.Api_Logs.Take(limit).ToList();
+    public List<ApiLog> GetApiLogs(int limit = 500) => _data.Api_Logs
+        .Take(Math.Clamp(limit, 0, 500))
+        .ToList();
+
     public void AddApiLog(ApiLog log)
     {
         bool trimNeeded;

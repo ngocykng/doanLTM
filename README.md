@@ -2,34 +2,29 @@
 
 Project gồm hai thành phần C#:
 
-- **BilingualVocabApi**: REST API dùng ASP.NET Core, lưu dữ liệu mặc định trong `BilingualVocabApi/vocab_database.json`.
-- **EnglishFlashcard3D**: ứng dụng desktop WPF để học từ vựng bằng flashcard; gọi API tại `http://localhost:5046`.
+- **Server (project hiện mang tên BilingualVocabApi)**: server TCP standalone, lưu dữ liệu mặc định trong `BilingualVocabApi/vocab_database.json`.
+- **EnglishFlashcard3D**: ứng dụng desktop WPF học từ vựng bằng flashcard, giao tiếp với server qua TCP.
 
 ## Chức năng tài khoản
 
-Ứng dụng hỗ trợ đăng nhập và đăng ký tài khoản sinh viên. API cung cấp các endpoint:
-
-- `POST /api/auth/login`: đăng nhập bằng email và mật khẩu.
-- `POST /api/auth/register`: đăng ký bằng họ tên, email và mật khẩu; tài khoản mới có vai trò `student`.
-
-Trong ứng dụng desktop, chọn **Đăng nhập** hoặc chuyển sang chế độ tạo tài khoản mới ở màn hình tài khoản. API phải đang chạy trước khi sử dụng các chức năng này.
+Server TCP hỗ trợ đăng nhập và đăng ký tài khoản sinh viên bằng các gói lệnh `auth.login` và `auth.register`. Trong ứng dụng desktop, chọn **Đăng nhập** hoặc tạo tài khoản mới tại màn hình tài khoản; cần khởi động server TCP trước.
 
 ## Quản lý chủ đề
 
 Đăng nhập bằng tài khoản **student** để:
 
-- Tạo chủ đề (tên tối đa 80 ký tự), chọn cấp CEFR A1–C2 và yêu cầu Gemini sinh bộ flashcard.
+- Tạo chủ đề và sinh 15 flashcard tiếng Anh–Việt bằng AI theo cấp CEFR A1–C2.
 - Tải lại danh sách chủ đề, xem cấp độ và số thẻ, rồi mở chủ đề để học bằng flashcard.
-- Sinh thêm tối đa 15 từ mới cho chủ đề đang chọn; từ đã có sẽ bị loại trừ.
+- Sinh thêm 15 từ mới bằng AI cho chủ đề đang chọn; các từ hiện có sẽ bị loại trừ.
 - Xóa chủ đề sau khi xác nhận; các flashcard thuộc chủ đề đó cũng bị xóa.
 
-Tên chủ đề không được trùng trong cùng tài khoản (không phân biệt chữ hoa/thường). Cần cấu hình `GEMINI_API_KEY` trước khi yêu cầu sinh từ.
+Tên chủ đề không được trùng trong cùng tài khoản (không phân biệt chữ hoa/thường).
 
 ## Yêu cầu
 
 - Windows 10/11.
 - Git.
-- .NET SDK 10 để chạy API.
+- .NET SDK 10 để chạy server TCP.
 - .NET SDK 8 để chạy ứng dụng WPF.
 
 ## Clone project
@@ -43,41 +38,29 @@ cd doanLTM
 
 ## Chạy project
 
-Khi khởi động ứng dụng WPF từ mã nguồn, giao diện client và cửa sổ giám sát server sẽ mở cùng lúc; API được app khởi động tự động. Đóng cửa sổ server sẽ dừng tiến trình API, và client sẽ hiển thị lỗi server chưa được bật. Cửa sổ server hiển thị trạng thái API, địa chỉ cấu hình và IP của các client đã gửi yêu cầu. API yêu cầu kết nối MySQL từ `.env`; nếu MySQL không khả dụng, API sẽ dừng thay vì lưu dữ liệu mới vào JSON. Nếu database MySQL rỗng, dữ liệu cũ trong `vocab_database.json` được nhập vào MySQL một lần. Nếu chạy bản client đã publish riêng, cần triển khai/chạy API riêng.
+Backend chạy TCP standalone, độc lập với ứng dụng WPF. Trong Visual Studio, chọn project server `BilingualVocabApi`, chọn profile `tcp` trên thanh công cụ rồi bấm Start (không mở trình duyệt). Có thể chạy tương đương từ thư mục gốc bằng:
+
+```powershell
+dotnet run --project BilingualVocabApi/BilingualVocabApi.csproj
+```
+
+Server mặc định bind `0.0.0.0:5050`; có thể đổi `TcpServerHost`/`TcpServerPort` trong `BilingualVocabApi/appsettings.json`. Gói tin client-server là JSON UTF-8 có tiền tố độ dài 4 byte big-endian (tối đa 1 MiB), gồm `operation`, `token` và `payload`. TCP hỗ trợ giám sát, đăng nhập/đăng ký, quản lý flashcard và sinh đề/flashcard. Khi cần sinh nội dung, server gọi Gemini qua HTTPS và tự chuyển sang Groq khi Gemini quá tải/lỗi tạm thời; WPF không gọi AI provider trực tiếp. Cấu hình `GEMINI_API_KEY`/`GEMINI_MODEL` và `GROQ_API_KEY`/`GROQ_MODEL` trong `.env` trên máy server rồi khởi động lại server. Có thể chỉ cấu hình Groq để dùng riêng provider này. Không commit hoặc chia sẻ khóa API. MySQL vẫn cần cấu hình trong `.env` (chỉ dùng JSON trong môi trường kiểm thử với `DISABLE_MYSQL=true`). TCP không mã hóa dữ liệu, nên chỉ thử trên mạng tin cậy.
 
 ### Chạy ứng dụng desktop
 
-Từ thư mục gốc, chạy:
+Khởi động server TCP ở terminal riêng bằng lệnh trên, sau đó chạy client từ thư mục gốc:
 
 ```powershell
 dotnet run --project EnglishFlashcard3D/EnglishFlashcard3D.csproj
 ```
 
-Khi chạy từ mã nguồn, ứng dụng tự khởi động API tại `http://localhost:5046` cùng hai cửa sổ client/server. Đóng cửa sổ server sẽ dừng API; client phát hiện trong khoảng 2 giây và hiển thị thông báo lỗi. Không chạy API riêng trên cùng cổng trước khi mở ứng dụng.
+WPF không tự khởi động hoặc dừng server. Client TCP mặc định kết nối `127.0.0.1:5050`. Để kết nối từ máy khác, đặt `TcpServerHost` của server thành `0.0.0.0`, đặt `TcpServerHost` trong `EnglishFlashcard3D/appsettings.json` thành IPv4 LAN của máy server, rồi cho phép cổng TCP 5050 qua firewall. Các phân hệ chưa được migrate sẽ báo chưa hỗ trợ TCP. Ứng dụng WPF chỉ chạy trên Windows.
 
-Ứng dụng WPF hiện chỉ chạy trên Windows. Để chạy API độc lập, dùng `dotnet run --project BilingualVocabApi/BilingualVocabApi.csproj`; API mặc định chạy tại `http://localhost:5046`.
+Có thể mở solution `LTM.slnx` bằng Visual Studio 2022 có hỗ trợ .NET để chạy hoặc debug từng project. Giao tiếp giữa desktop và server sử dụng TCP socket; server không mở HTTP/HTTPS listener hay Web API. Riêng tác vụ AI, server chủ động gọi HTTPS tới Gemini hoặc Groq khi người dùng yêu cầu sinh nội dung.
 
-Có thể mở solution `LTM.slnx` bằng Visual Studio 2022 có hỗ trợ .NET để chạy hoặc debug từng project.
+### AI generation providers
 
-### Cấu hình Gemini API key (tùy chọn)
-
-Một số chức năng tạo từ vựng cần Gemini API key:
-
-1. Tại thư mục gốc project, sao chép file mẫu `.env.example` thành `.env`:
-
-   ```powershell
-   Copy-Item .env.example .env
-   ```
-
-2. Mở file `.env`, thay `your_gemini_api_key` bằng Gemini API key của bạn:
-
-   ```dotenv
-   GEMINI_API_KEY=your_gemini_api_key
-   ```
-
-3. Lưu file và khởi động lại API.
-
-Chỉ sửa giá trị giữ chỗ trong `.env.example` nếu muốn thay đổi nội dung mẫu cho mọi người. Không điền API key thật vào `.env.example`; file `.env` đã được Git ignore và không được commit lên GitHub.
+Các yêu cầu sinh flashcard, bài tập và đề thi đi từ WPF tới server qua TCP. Server ưu tiên Gemini; nếu Gemini quá tải (HTTP 429/5xx), timeout hoặc không truy cập được, server tự thử lại bằng Groq. Cấu hình `GEMINI_API_KEY` và `GROQ_API_KEY` trong `.env` để bật dự phòng; model tùy chọn là `GEMINI_MODEL` và `GROQ_MODEL` (mặc định Groq: `openai/gpt-oss-120b`). Nếu không có Gemini key nhưng có Groq key, server dùng Groq trực tiếp. Khi giảng viên sinh đề cho một sinh viên, AI nhận toàn bộ chủ đề của sinh viên đó và tất cả flashcard gồm từ, nghĩa và ví dụ. Các khóa chỉ được đọc từ biến môi trường/`.env` cục bộ và không được ghi vào log hoặc source control.
 
 ## Làm việc nhóm bằng branch
 
@@ -89,7 +72,7 @@ git pull origin main
 git switch -c feature/login
 ```
 
-Thay `feature/login` bằng tên phù hợp, chẳng hạn `feature/flashcards` hoặc `feature/api-vocab`.
+Thay `feature/login` bằng tên phù hợp, chẳng hạn `feature/flashcards` hoặc `feature/tcp-vocab`.
 
 Sau khi sửa code, commit và push branch lần đầu:
 

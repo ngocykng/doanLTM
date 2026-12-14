@@ -2,11 +2,13 @@ using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using BilingualVocabApi.Models;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Hosting;
 using MySqlConnector;
 
 namespace BilingualVocabApi.Services;
 
-/// <summary>Persists the API's existing domain snapshot in the MySQL tables used by mysql_workbench.sql.</summary>
+/// <summary>Persists the server's domain snapshot in the existing MySQL tables.</summary>
 public sealed class MySqlPersistence
 {
     private readonly string _connectionString;
@@ -16,7 +18,7 @@ public sealed class MySqlPersistence
     private readonly bool _isTesting;
     private readonly JsonSerializerOptions _json = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower, PropertyNameCaseInsensitive = true };
 
-    public MySqlPersistence(IConfiguration configuration, IWebHostEnvironment env)
+    public MySqlPersistence(IConfiguration configuration, IHostEnvironment env)
     {
         _isTesting = env.IsEnvironment("Testing") || string.Equals(Environment.GetEnvironmentVariable("DISABLE_MYSQL"), "true", StringComparison.OrdinalIgnoreCase);
         _contentRootPath = env.ContentRootPath;
@@ -57,7 +59,7 @@ public sealed class MySqlPersistence
                 var index = text.IndexOf('=');
                 var key = text[..index].Trim();
                 var value = text[(index + 1)..].Trim().Trim('"', '\'');
-                if ((key.StartsWith("DB_", StringComparison.OrdinalIgnoreCase) || key.Equals("GEMINI_API_KEY", StringComparison.OrdinalIgnoreCase)) && Environment.GetEnvironmentVariable(key) is null)
+                if (key.StartsWith("DB_", StringComparison.OrdinalIgnoreCase) && Environment.GetEnvironmentVariable(key) is null)
                     Environment.SetEnvironmentVariable(key, value);
             }
             break;

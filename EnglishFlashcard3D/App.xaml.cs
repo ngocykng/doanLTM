@@ -1,19 +1,12 @@
 ﻿using System.Windows;
-using EnglishFlashcard3D.Services;
 
 namespace EnglishFlashcard3D;
 
 public partial class App : Application
 {
-    public ApiServerProcessManager ApiServer { get; } = new();
-    public event EventHandler? ServerWindowClosed;
-
-    public void NotifyServerWindowClosed() => ServerWindowClosed?.Invoke(this, EventArgs.Empty);
-
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
-        ApiServer.Start();
 
         var serverWindow = new ServerMonitorWindow();
         var clientWindow = new MainWindow();

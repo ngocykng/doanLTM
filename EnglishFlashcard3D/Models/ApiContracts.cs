@@ -320,8 +320,20 @@ public class ApiStudentExamAnswer
     [JsonPropertyName("section_id")]
     public string Section_Id { get; set; } = string.Empty;
 
+    [JsonPropertyName("section_title")]
+    public string Section_Title { get; set; } = string.Empty;
+
+    [JsonPropertyName("question_text")]
+    public string Question_Text { get; set; } = string.Empty;
+
+    [JsonPropertyName("options")]
+    public List<string> Options { get; set; } = new();
+
     [JsonPropertyName("selected_answer")]
     public string Selected_Answer { get; set; } = string.Empty;
+
+    [JsonIgnore]
+    public string Selected_Answer_Display => string.IsNullOrWhiteSpace(Selected_Answer) ? "Chưa trả lời" : Selected_Answer;
 
     [JsonPropertyName("correct_answer")]
     public string? Correct_Answer { get; set; }
@@ -334,6 +346,18 @@ public class ApiStudentExamAnswer
 
     [JsonPropertyName("max_points")]
     public double Max_Points { get; set; }
+}
+
+public class ApiExamAnswerSubmission
+{
+    [JsonPropertyName("section_id")]
+    public string Section_Id { get; set; } = string.Empty;
+
+    [JsonPropertyName("question_number")]
+    public int Question_Number { get; set; }
+
+    [JsonPropertyName("selected_answer")]
+    public string Selected_Answer { get; set; } = string.Empty;
 }
 
 public class ExamGenerationRequestDto
@@ -349,6 +373,15 @@ public class ExamGenerationRequestDto
 
     [JsonPropertyName("cefr_level")]
     public string Cefr_Level { get; set; } = "B2";
+
+    [JsonPropertyName("include_listening")]
+    public bool Include_Listening { get; set; } = true;
+
+    [JsonPropertyName("listening_count")]
+    public int Listening_Count { get; set; } = 4;
+
+    [JsonPropertyName("listening_points")]
+    public double Listening_Points { get; set; } = 1.0;
 
     [JsonPropertyName("include_signs")]
     public bool Include_Signs { get; set; } = true;
@@ -557,6 +590,7 @@ public class ApiLogItem
     [JsonPropertyName("endpoint")] public string Endpoint { get; set; } = "";
     [JsonPropertyName("status")] public int Status { get; set; }
     [JsonPropertyName("duration_ms")] public int Duration_Ms { get; set; }
+    [JsonPropertyName("user_email")] public string? User_Email { get; set; }
     [JsonPropertyName("client_ip")] public string Client_Ip { get; set; } = "";
 }
 public class LogsResponse { [JsonPropertyName("logs")] public List<ApiLogItem> Logs { get; set; } = new(); }

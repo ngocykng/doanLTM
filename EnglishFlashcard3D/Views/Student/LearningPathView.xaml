@@ -26,15 +26,15 @@
                 </DockPanel>
             </Border>
 
-            <!-- TẠO CHỦ ĐỀ MỚI BẰNG AI GEMINI & QUẢN LÝ BỘ THẺ -->
+            <!-- TẠO CHỦ ĐỀ TCP & QUẢN LÝ BỘ THẺ -->
             <Border Style="{StaticResource DuoCardBorder}" Margin="0,0,0,18">
                 <StackPanel>
                     <DockPanel Margin="0,0,0,10">
-                        <TextBlock Text="✨ Tạo chủ đề mới bằng AI Gemini" FontWeight="ExtraBold" FontSize="15" Foreground="#3C3C3C" VerticalAlignment="Center"/>
+                        <TextBlock Text="✨ Tạo chủ đề mới" FontWeight="ExtraBold" FontSize="15" Foreground="#3C3C3C" VerticalAlignment="Center"/>
                         <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
                             <ComboBox ItemsSource="{Binding Topics}" SelectedItem="{Binding SelectedTopic}" DisplayMemberPath="Name"
                                       MinWidth="135" MaxWidth="190" Margin="0,0,6,0" ToolTip="Chọn nhanh chủ đề để sinh thêm từ hoặc xóa"/>
-                            <Button Content="➕ Sinh thêm 15 từ" Command="{Binding GenerateBatchCommand}" Style="{StaticResource DuoOutlineButton}" Padding="10,5" Margin="0,0,6,0" FontSize="12"/>
+                            <Button Content="➕ Gemini: sinh thêm 15 từ" Command="{Binding GenerateBatchCommand}" Style="{StaticResource DuoOutlineButton}" Padding="10,5" Margin="0,0,6,0" FontSize="12"/>
                             <Button Content="🗑 Xóa chủ đề" Command="{Binding DeleteTopicCommand}" Style="{StaticResource DuoDangerButton}" Padding="10,5" FontSize="12"/>
                         </StackPanel>
                     </DockPanel>
@@ -50,7 +50,7 @@
                         </Grid.ColumnDefinitions>
                         <TextBox Grid.Column="0" Text="{Binding NewTopicName, UpdateSourceTrigger=PropertyChanged}" ToolTip="Nhập tên chủ đề (VD: Architecture, Travel, Tech)"/>
                         <ComboBox Grid.Column="2" ItemsSource="{Binding CefrLevels}" SelectedItem="{Binding SelectedCefr}" ToolTip="Trình độ CEFR"/>
-                        <Button Grid.Column="4" Content="✨ TẠO 15 TỪ" Command="{Binding GenerateTopicCommand}" Style="{StaticResource DuoBlueButton}" Padding="14,9"/>
+                        <Button Grid.Column="4" Content="✨ GEMINI TẠO CHỦ ĐỀ + 15 THẺ" Command="{Binding GenerateTopicCommand}" Style="{StaticResource DuoBlueButton}" Padding="14,9"/>
                         <Button Grid.Column="6" Content="↻ Tải lại" Command="{Binding LoadTopicsCommand}" Style="{StaticResource DuoOutlineButton}" Padding="12,9"/>
                     </Grid>
                 </StackPanel>

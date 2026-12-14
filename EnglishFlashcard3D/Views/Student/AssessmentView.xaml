@@ -76,12 +76,14 @@
                                 <TextBlock Text="BÀI THI KHẢO THÍ ĐÁNH GIÁ NĂNG LỰC" FontWeight="ExtraBold" FontSize="16" Foreground="#1899D6" Margin="0,0,0,8"/>
                                 <TextBlock Text="• Gồm 4 phần: Biển báo, Từ vựng MCQ, Cloze Test và Sắp xếp câu." Foreground="#3C3C3C" FontSize="13" Margin="0,0,0,4"/>
                                 <TextBlock Text="• Hệ thống tự động chấm điểm ngay sau khi nộp bài." Foreground="#58A700" FontWeight="SemiBold" FontSize="13" Margin="0,0,0,4"/>
+                                <TextBlock Text="• Mỗi sinh viên chỉ được làm bài thi này một lần." Foreground="#CC7800" FontWeight="SemiBold" FontSize="13" Margin="0,0,0,4"/>
                                 <TextBlock Text="• Đồng hồ đếm ngược bắt đầu ngay khi bấm BẮT ĐẦU LÀM BÀI." Foreground="#CC7800" FontWeight="SemiBold" FontSize="13" Margin="0,0,0,12"/>
 
                                 <TextBlock Text="Hướng dẫn:" Foreground="#777777" FontWeight="Bold" FontSize="12" Margin="0,0,0,2"/>
                                 <TextBlock Text="{Binding SelectedAssignment.Instructions}" TextWrapping="Wrap" Foreground="#3C3C3C" FontSize="13" Margin="0,0,0,14"/>
 
-                                <Button Content="🚀 BẮT ĐẦU LÀM BÀI THI" Command="{Binding StartExamCommand}" Style="{StaticResource DuoPrimaryButton}" Height="46" FontSize="15"/>
+                                <Button Content="🚀 BẮT ĐẦU LÀM BÀI THI" Command="{Binding StartExamCommand}" Style="{StaticResource DuoPrimaryButton}" Height="46" FontSize="15" Visibility="{Binding CanStartSelectedExam, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                                <Button Content="📊 XEM ĐIỂM CỦA TÔI" Command="{Binding StartExamCommand}" Style="{StaticResource DuoOutlineButton}" Height="46" FontSize="15" Visibility="{Binding HasSubmittedSelectedExam, Converter={StaticResource BooleanToVisibilityConverter}}"/>
                             </StackPanel>
                         </Border>
 
@@ -251,9 +253,13 @@
                                         <TextBlock Text="{Binding Title}" FontSize="16" FontWeight="ExtraBold" Foreground="#3C3C3C"/>
                                     </DockPanel>
                                     <TextBlock Text="{Binding Instructions}" Foreground="#777777" FontSize="12.5" Margin="0,2,0,8" TextWrapping="Wrap"/>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8" Visibility="{Binding IsListeningSection, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                        <Button Content="🔊 NGHE BÀI NGHE" Command="{Binding DataContext.SpeakExamPassageCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding Passage}" Style="{StaticResource DuoBlueButton}" Padding="12,7" Margin="0,0,8,0"/>
+                                        <Button Content="{Binding DataContext.ExamPassagePauseButtonText, RelativeSource={RelativeSource AncestorType=UserControl}}" Command="{Binding DataContext.ToggleExamPassagePauseCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" Style="{StaticResource DuoOutlineButton}" Padding="12,7"/>
+                                    </StackPanel>
 
                                     <Border Background="#F7F7F7" BorderBrush="#E5E5E5" BorderThickness="1.5" CornerRadius="12" Padding="12" Margin="0,0,0,10"
-                                            Visibility="{Binding Passage, Converter={StaticResource HasValueToVisibilityConverter}}">
+                                            Visibility="{Binding PassageVisibility}">
                                         <TextBlock Text="{Binding Passage}" Foreground="#3C3C3C" FontSize="13.5" TextWrapping="Wrap" LineHeight="21"/>
                                     </Border>
 
