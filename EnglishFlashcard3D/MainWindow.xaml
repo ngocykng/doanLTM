@@ -5,6 +5,7 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:student="clr-namespace:EnglishFlashcard3D.Views.Student"
         xmlns:expert="clr-namespace:EnglishFlashcard3D.Views.Expert"
+        xmlns:specialist="clr-namespace:EnglishFlashcard3D.Views.Specialist"
         xmlns:admin="clr-namespace:EnglishFlashcard3D.Views.Admin"
         mc:Ignorable="d"
         Title="NTTHH Lingo - Học Tiếng Anh Phong Cách Duolingo"
@@ -155,6 +156,27 @@
                         </RadioButton>
                     </StackPanel>
 
+                    <!-- MENU NAVIGATION: SPECIALIST (CHUYÊN GIA) -->
+                    <StackPanel Visibility="{Binding IsSpecialist, Converter={StaticResource BooleanToVisibilityConverter}}">
+                        <RadioButton GroupName="NavMenu" Style="{StaticResource DuoNavRadioButton}"
+                                     IsChecked="{Binding CurrentNavPage, Converter={StaticResource EqualityToBooleanConverter}, ConverterParameter=SpecialistApprovals}"
+                                     Command="{Binding NavigateCommand}" CommandParameter="SpecialistApprovals">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="📋" FontSize="18" Margin="0,0,12,0"/>
+                                <TextBlock Text="DUYỆT ĐỀ KIỂM TRA" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </RadioButton>
+
+                        <RadioButton GroupName="NavMenu" Style="{StaticResource DuoNavRadioButton}"
+                                     IsChecked="{Binding CurrentNavPage, Converter={StaticResource EqualityToBooleanConverter}, ConverterParameter=SpecialistConsult}"
+                                     Command="{Binding NavigateCommand}" CommandParameter="SpecialistConsult">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="🎯" FontSize="18" Margin="0,0,12,0"/>
+                                <TextBlock Text="TƯ VẤN SINH VIÊN" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </RadioButton>
+                    </StackPanel>
+
                     <!-- MENU NAVIGATION: ADMIN -->
                     <StackPanel Visibility="{Binding IsAdmin, Converter={StaticResource BooleanToVisibilityConverter}}">
                         <RadioButton GroupName="NavMenu" Style="{StaticResource DuoNavRadioButton}"
@@ -187,6 +209,9 @@
 
                 <!-- EXPERT VIEW -->
                 <expert:ExpertWorkspaceView Grid.Row="0" Visibility="{Binding IsExpert, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+
+                <!-- SPECIALIST VIEW -->
+                <specialist:SpecialistWorkspaceView Grid.Row="0" Visibility="{Binding IsSpecialist, Converter={StaticResource BooleanToVisibilityConverter}}"/>
 
                 <!-- ADMIN VIEW -->
                 <admin:AdminWorkspaceView Grid.Row="0" Visibility="{Binding IsAdmin, Converter={StaticResource BooleanToVisibilityConverter}}"/>

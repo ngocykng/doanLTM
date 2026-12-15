@@ -10,7 +10,7 @@ namespace EnglishFlashcard3D.Services;
 
 public sealed class TcpMonitorClient
 {
-    private const int MaxPacketLength = 1_048_576;
+    private const int MaxPacketLength = 4_194_304;
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true
@@ -43,6 +43,9 @@ public sealed class TcpMonitorClient
         return JsonSerializer.Deserialize<TcpMonitorSnapshot>(response.GetRawText(), JsonOptions)
             ?? throw new JsonException("TCP server returned an empty monitoring response.");
     }
+
+    public Task ClearMonitorLogsAsync(string target, CancellationToken cancellationToken) =>
+        SendAsync("monitor.clear", new { target }, null, cancellationToken);
 
     public async Task<JsonElement> SendAsync(string operation, object payload, string? token, CancellationToken cancellationToken = default, TimeSpan? requestTimeout = null)
     {
@@ -123,5 +126,7 @@ public sealed class TcpMonitorSnapshot
     [JsonPropertyName("server_address")] public string ServerAddress { get; set; } = "";
     [JsonPropertyName("port")] public int Port { get; set; }
     [JsonPropertyName("logs")] public List<ApiLogItem> Logs { get; set; } = new();
+    [JsonPropertyName("error_logs")] public List<ErrorLogItem> ErrorLogs { get; set; } = new();
+    [JsonPropertyName("mysql_logs")] public List<MySqlLogItem> MySqlLogs { get; set; } = new();
     [JsonPropertyName("error")] public string? Error { get; set; }
 }

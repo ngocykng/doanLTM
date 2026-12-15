@@ -13,6 +13,9 @@ public class LoginResponse
 
     [JsonPropertyName("token")]
     public string? Token { get; set; }
+
+    [JsonPropertyName("features")]
+    public List<FeatureToggleItem>? Features { get; set; }
 }
 
 public class AuthUser
@@ -233,6 +236,48 @@ public class ApiAssignment
 
     [JsonPropertyName("exam_structure")]
     public ApiExamStructure? Exam_Structure { get; set; }
+
+    [JsonPropertyName("approval_status")]
+    public string Approval_Status { get; set; } = "approved";
+
+    [JsonPropertyName("rejection_reason")]
+    public string? Rejection_Reason { get; set; }
+
+    [JsonPropertyName("reviewed_by")]
+    public string? Reviewed_By { get; set; }
+
+    [JsonPropertyName("reviewed_at")]
+    public string? Reviewed_At { get; set; }
+
+    [JsonIgnore]
+    public string ApprovalDisplayStatus => Approval_Status?.ToLowerInvariant() switch
+    {
+        "approved" => "Đã đồng ý",
+        "rejected" => "Đã từ chối",
+        "pending" => "Chờ chuyên gia duyệt",
+        _ => "Đã đồng ý"
+    };
+
+    [JsonIgnore]
+    public string ApprovalBadgeBackground => Approval_Status?.ToLowerInvariant() switch
+    {
+        "approved" => "#F0FBE8",
+        "rejected" => "#FEE4E2",
+        "pending" => "#FFF7D6",
+        _ => "#F0FBE8"
+    };
+
+    [JsonIgnore]
+    public string ApprovalBadgeForeground => Approval_Status?.ToLowerInvariant() switch
+    {
+        "approved" => "#58A700",
+        "rejected" => "#B42318",
+        "pending" => "#B54708",
+        _ => "#58A700"
+    };
+
+    [JsonIgnore]
+    public bool IsRejected => string.Equals(Approval_Status, "rejected", StringComparison.OrdinalIgnoreCase);
 }
 
 public class ApiExamStructure
@@ -570,6 +615,7 @@ public class ApiStats
 {
     [JsonPropertyName("total_students")] public int Total_Students { get; set; }
     [JsonPropertyName("total_experts")] public int Total_Experts { get; set; }
+    [JsonPropertyName("total_specialists")] public int Total_Specialists { get; set; }
     [JsonPropertyName("total_topics")] public int Total_Topics { get; set; }
     [JsonPropertyName("total_cards")] public int Total_Cards { get; set; }
     [JsonPropertyName("total_assignments")] public int Total_Assignments { get; set; }
@@ -592,7 +638,100 @@ public class ApiLogItem
     [JsonPropertyName("user_email")] public string? User_Email { get; set; }
     [JsonPropertyName("client_ip")] public string Client_Ip { get; set; } = "";
 }
+
+public class ErrorLogItem
+{
+    [JsonPropertyName("id")] public string Id { get; set; } = "";
+    [JsonPropertyName("timestamp")] public string Timestamp { get; set; } = "";
+    [JsonIgnore]
+    public string DisplayTimestamp => DateTimeOffset.TryParse(Timestamp, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var timestamp)
+        ? TimeZoneInfo.ConvertTimeBySystemTimeZoneId(timestamp, "SE Asia Standard Time").ToString("HH:mm:ss", CultureInfo.InvariantCulture)
+        : Timestamp;
+    [JsonPropertyName("source")] public string Source { get; set; } = "";
+    [JsonPropertyName("feature")] public string Feature { get; set; } = "";
+    [JsonPropertyName("error_type")] public string Error_Type { get; set; } = "";
+    [JsonPropertyName("message")] public string Message { get; set; } = "";
+    [JsonPropertyName("detail")] public string? Detail { get; set; }
+    [JsonPropertyName("client_ip")] public string? Client_Ip { get; set; }
+    [JsonPropertyName("user_email")] public string? User_Email { get; set; }
+}
+
+public class MySqlLogItem
+{
+    [JsonPropertyName("id")] public string Id { get; set; } = "";
+    [JsonPropertyName("timestamp")] public string Timestamp { get; set; } = "";
+    [JsonIgnore]
+    public string DisplayTimestamp => DateTimeOffset.TryParse(Timestamp, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var timestamp)
+        ? TimeZoneInfo.ConvertTimeBySystemTimeZoneId(timestamp, "SE Asia Standard Time").ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture)
+        : Timestamp;
+    [JsonPropertyName("command_type")] public string Command_Type { get; set; } = "";
+    [JsonPropertyName("table_name")] public string Table_Name { get; set; } = "";
+    [JsonPropertyName("feature")] public string Feature { get; set; } = "";
+    [JsonPropertyName("sql_command")] public string Sql_Command { get; set; } = "";
+    [JsonPropertyName("rows_affected")] public int Rows_Affected { get; set; }
+    [JsonPropertyName("duration_ms")] public long Duration_Ms { get; set; }
+    [JsonPropertyName("status")] public string Status { get; set; } = "OK";
+    [JsonPropertyName("error_message")] public string? Error_Message { get; set; }
+}
 public class LogsResponse { [JsonPropertyName("logs")] public List<ApiLogItem> Logs { get; set; } = new(); }
+
+public class RoleActivityItem
+{
+    [JsonPropertyName("timestamp")] public string Timestamp { get; set; } = "";
+    [JsonIgnore]
+    public string DisplayTimestamp => DateTimeOffset.TryParse(Timestamp, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var timestamp)
+        ? TimeZoneInfo.ConvertTimeBySystemTimeZoneId(timestamp, "SE Asia Standard Time").ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)
+        : Timestamp;
+    [JsonPropertyName("role")] public string Role { get; set; } = "";
+    [JsonPropertyName("role_label")] public string Role_Label { get; set; } = "";
+    [JsonPropertyName("actor_name")] public string Actor_Name { get; set; } = "";
+    [JsonPropertyName("actor_email")] public string? Actor_Email { get; set; }
+    [JsonPropertyName("action_type")] public string Action_Type { get; set; } = "";
+    [JsonPropertyName("target_name")] public string Target_Name { get; set; } = "";
+    [JsonPropertyName("description")] public string Description { get; set; } = "";
+
+    [JsonIgnore]
+    public string RoleBadgeBackground => Role?.ToLowerInvariant() switch
+    {
+        "student" => "#F0FBE8",
+        "expert" => "#DDF4FF",
+        "specialist" => "#F3E8FF",
+        _ => "#F2F4F7"
+    };
+
+    [JsonIgnore]
+    public string RoleBadgeForeground => Role?.ToLowerInvariant() switch
+    {
+        "student" => "#58A700",
+        "expert" => "#1899D6",
+        "specialist" => "#7B35BD",
+        _ => "#344054"
+    };
+}
+
+public class RoleActivitiesResponse { [JsonPropertyName("activities")] public List<RoleActivityItem> Activities { get; set; } = new(); }
+
+public class FeatureToggleItem
+{
+    [JsonPropertyName("key")] public string Key { get; set; } = "";
+    [JsonPropertyName("name")] public string Name { get; set; } = "";
+    [JsonPropertyName("role_scope")] public string Role_Scope { get; set; } = "";
+    [JsonPropertyName("description")] public string Description { get; set; } = "";
+    [JsonPropertyName("is_enabled")] public bool Is_Enabled { get; set; } = true;
+    [JsonPropertyName("updated_at")] public string Updated_At { get; set; } = "";
+
+    [JsonIgnore] public string StatusLabel => Is_Enabled ? "Đang bật" : "Đang tắt";
+    [JsonIgnore] public string StatusBackground => Is_Enabled ? "#F0FBE8" : "#FEE4E2";
+    [JsonIgnore] public string StatusForeground => Is_Enabled ? "#58A700" : "#B42318";
+    [JsonIgnore] public string ToggleButtonText => Is_Enabled ? "Tắt chức năng" : "Bật chức năng";
+    [JsonIgnore] public string ToggleButtonBackground => Is_Enabled ? "#EA2B2B" : "#58CC02";
+}
+
+public class FeaturesResponse
+{
+    [JsonPropertyName("success")] public bool Success { get; set; }
+    [JsonPropertyName("features")] public List<FeatureToggleItem> Features { get; set; } = new();
+}
 public class ServerMonitorResponse
 {
     [JsonPropertyName("status")] public string Status { get; set; } = "offline";

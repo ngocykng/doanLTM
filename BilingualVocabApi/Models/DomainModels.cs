@@ -78,6 +78,10 @@ public class Assignment
     public string Status { get; set; } = "draft"; // draft, published
     public bool Show_Answers { get; set; } = false;
     public ExamStructure? Exam_Structure { get; set; }
+    public string Approval_Status { get; set; } = "approved"; // pending, approved, rejected
+    public string? Rejection_Reason { get; set; }
+    public string? Reviewed_By { get; set; }
+    public string? Reviewed_At { get; set; }
 }
 
 public class Submission
@@ -353,4 +357,14 @@ public class ApiLog
     public string? User_Email { get; set; }
     public string? Client_Ip { get; set; }
     public int Tokens_Used { get; set; }
+}
+
+public class FeatureToggle
+{
+    public string Key { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string Role_Scope { get; set; } = string.Empty;
+    public string Description { get; set; } = string.Empty;
+    public bool Is_Enabled { get; set; } = true;
+    public string Updated_At { get; set; } = DateTime.UtcNow.ToString("O");
 }

@@ -12,5 +12,6 @@ public class DatabaseSchema
     public List<Consultation> Consultations { get; set; } = new();
     public AiConfig Ai_Config { get; set; } = new();
     public List<ApiLog> Api_Logs { get; set; } = new();
+    public List<FeatureToggle> Feature_Toggles { get; set; } = new();
 }
 

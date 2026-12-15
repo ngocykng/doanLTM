@@ -28,11 +28,13 @@ public sealed class GeminiGenerationService
 
     private readonly IConfiguration _configuration;
     private readonly ILogger<GeminiGenerationService> _logger;
+    private readonly ServerLogEventHub? _logHub;
 
-    public GeminiGenerationService(IConfiguration configuration, ILogger<GeminiGenerationService> logger)
+    public GeminiGenerationService(IConfiguration configuration, ILogger<GeminiGenerationService> logger, ServerLogEventHub? logHub = null)
     {
         _configuration = configuration;
         _logger = logger;
+        _logHub = logHub;
     }
 
     public async Task<List<GeneratedVocabCard>> GenerateFlashcardsAsync(
@@ -212,16 +214,19 @@ public sealed class GeminiGenerationService
         catch (ProviderUnavailableException ex) when (!string.IsNullOrWhiteSpace(groqApiKey))
         {
             _logger.LogWarning("Gemini is temporarily unavailable ({Reason}); retrying generation with Groq.", ex.Message);
+            _logHub?.AddError("AI/Gemini", ServerLogEventHub.CurrentFeature, "FallbackToGroq", ex.Message);
             return await GenerateJsonWithGroqAsync<T>(prompt, groqApiKey, cancellationToken);
         }
         catch (HttpRequestException ex) when (!string.IsNullOrWhiteSpace(groqApiKey))
         {
             _logger.LogWarning("Gemini could not be reached ({ExceptionType}); retrying generation with Groq.", ex.GetType().Name);
+            _logHub?.AddError("AI/Gemini", ServerLogEventHub.CurrentFeature, ex.GetType().Name, ex.Message, ex.ToString());
             return await GenerateJsonWithGroqAsync<T>(prompt, groqApiKey, cancellationToken);
         }
         catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested && !string.IsNullOrWhiteSpace(groqApiKey))
         {
             _logger.LogWarning("Gemini request timed out ({ExceptionType}); retrying generation with Groq.", ex.GetType().Name);
+            _logHub?.AddError("AI/Gemini", ServerLogEventHub.CurrentFeature, "Timeout", ex.Message, ex.ToString());
             return await GenerateJsonWithGroqAsync<T>(prompt, groqApiKey, cancellationToken);
         }
     }
