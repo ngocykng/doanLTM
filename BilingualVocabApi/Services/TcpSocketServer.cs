@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Data.Common;
 using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
@@ -91,10 +92,16 @@ public sealed class TcpSocketServer : BackgroundService
                 {
                     (response, accepted) = await DispatchAsync(operation, request.Payload, request.Token, stoppingToken);
                 }
-                catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or JsonException
+                catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or JsonException or IOException or DbException or UnauthorizedAccessException
                     || ex is OperationCanceledException && !stoppingToken.IsCancellationRequested)
                 {
-                    response = new { success = false, error = ex.Message };
+                    response = new
+                    {
+                        success = false,
+                        error = ex is DbException or IOException or UnauthorizedAccessException
+                            ? "Không lưu được dữ liệu trên server. Kiểm tra kết nối database và quyền ghi dữ liệu."
+                            : ex.Message
+                    };
                     accepted = false;
                     _logger.LogWarning(ex, "TCP operation {Operation} failed for client {ClientAddress}:{ClientPort}", operation, remoteIp, remote?.Port);
                 }
@@ -105,7 +112,7 @@ public sealed class TcpSocketServer : BackgroundService
                     _database.AddApiLog(new ApiLog
                     {
                         Id = $"tcp-{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}-{Guid.NewGuid():N}"[..24],
-                        Timestamp = DateTime.UtcNow.ToString("O"),
+                        Timestamp = TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow, "SE Asia Standard Time").ToString("O"),
                         Endpoint = isLogin
                             ? accepted ? "Đăng nhập thành công" : "Đăng nhập thất bại"
                             : operation ?? "(missing operation)",
@@ -201,6 +208,44 @@ public sealed class TcpSocketServer : BackgroundService
                 ? (new { success = true, logs = _database.GetApiLogs(100) }, true)
                 : Error("Chỉ Admin mới có quyền thực hiện thao tác này.");
 
+        if (string.Equals(operation, "admin.curriculum.list", StringComparison.Ordinal))
+            return authenticatedUser.Role.Equals("admin", StringComparison.OrdinalIgnoreCase)
+                ? (new { success = true, topics = _database.GetAdminCurriculumTopics() }, true)
+                : Error("Chỉ Admin mới có quyền xem chương trình học.");
+
+        if (string.Equals(operation, "admin.curriculum.update", StringComparison.Ordinal))
+        {
+            if (!authenticatedUser.Role.Equals("admin", StringComparison.OrdinalIgnoreCase))
+                return Error("Chỉ Admin mới có quyền cập nhật chương trình học.");
+            if (!payload.TryGetProperty("topics", out var topicsElement) || topicsElement.ValueKind != JsonValueKind.Array)
+                return Error("Danh sách chủ đề học không hợp lệ.");
+            var receivedTopics = JsonSerializer.Deserialize<List<Topic>>(topicsElement.GetRawText(), JsonOptions)
+                ?? throw new JsonException("Curriculum payload is invalid.");
+            var topics = receivedTopics
+                .Where(topic => topic.Is_Dau_Curriculum)
+                .ToList();
+            var validLevels = new HashSet<string>(StringComparer.Ordinal) { "A1", "A2", "B1", "B2", "C1", "C2" };
+            if (topics.Any(topic => string.IsNullOrWhiteSpace(topic.Id) || string.IsNullOrWhiteSpace(topic.Name)
+                || topic.Name.Length > 120 || topic.Level is null || !validLevels.Contains(topic.Level.Trim().ToUpperInvariant())))
+                return Error("Mỗi chủ đề chương trình cần có tên và cấp độ CEFR hợp lệ.");
+            if (topics.Select(topic => topic.Id).Distinct(StringComparer.Ordinal).Count() != topics.Count
+                || topics.Select(topic => topic.Name.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() != topics.Count)
+                return Error("Mã và tên chủ đề chương trình không được trùng lặp.");
+            var existingCurriculumIds = _database.GetAdminCurriculumTopics()
+                .Where(topic => topic.Is_Dau_Curriculum)
+                .Select(topic => topic.Id)
+                .ToHashSet(StringComparer.Ordinal);
+            if (topics.Any(topic => _database.GetTopic(topic.Id) is not null && !existingCurriculumIds.Contains(topic.Id)))
+                return Error("Không thể thay đổi chủ đề thuộc kho cá nhân của người học.");
+            foreach (var topic in topics)
+            {
+                topic.Name = topic.Name.Trim();
+                topic.Level = topic.Level!.Trim().ToUpperInvariant();
+            }
+            _database.ReplaceDauCurriculum(topics);
+            return (new { success = true, topics = _database.GetAdminCurriculumTopics() }, true);
+        }
+
         if (string.Equals(operation, "student.assignments.list", StringComparison.Ordinal))
             return authenticatedUser.Role.Equals("student", StringComparison.OrdinalIgnoreCase)
                 ? (new { success = true, assignments = _database.GetStudentAssignments(authenticatedUser.Id) }, true)
@@ -230,10 +275,86 @@ public sealed class TcpSocketServer : BackgroundService
                 ? (new { success = true, students = _database.GetStudentProgress() }, true)
                 : Error("Chỉ giảng viên mới có quyền xem tiến độ sinh viên.");
 
+        if (string.Equals(operation, "expert.consultations.list", StringComparison.Ordinal))
+        {
+            if (!authenticatedUser.Role.Equals("expert", StringComparison.OrdinalIgnoreCase))
+                return Error("Chỉ giảng viên mới có quyền xem lịch sử tư vấn.");
+            var studentId = GetString(payload, "student_id");
+            if (string.IsNullOrWhiteSpace(studentId)
+                || _database.GetUser(studentId) is not { Role: "student", Status: "active" })
+                return Error("Không tìm thấy sinh viên đang hoạt động.");
+            var consultations = _database.GetConsultations(studentId)
+                .Where(consultation => consultation.Expert_Id == authenticatedUser.Id)
+                .ToList();
+            return (new { success = true, consultations }, true);
+        }
+
+        if (string.Equals(operation, "student.consultations.list", StringComparison.Ordinal))
+            return authenticatedUser.Role.Equals("student", StringComparison.OrdinalIgnoreCase)
+                ? (new { success = true, consultations = _database.GetConsultations(authenticatedUser.Id) }, true)
+                : Error("Chỉ sinh viên mới có quyền xem tư vấn của mình.");
+
+        if (string.Equals(operation, "expert.consultation.create", StringComparison.Ordinal))
+        {
+            if (!authenticatedUser.Role.Equals("expert", StringComparison.OrdinalIgnoreCase))
+                return Error("Chỉ giảng viên mới có quyền gửi tư vấn.");
+            var studentId = GetString(payload, "student_id");
+            var student = string.IsNullOrWhiteSpace(studentId) ? null : _database.GetUser(studentId);
+            if (student is not { Role: "student", Status: "active" })
+                return Error("Không tìm thấy sinh viên đang hoạt động.");
+            var currentLevel = GetString(payload, "current_level")?.Trim().ToUpperInvariant();
+            var recommendedLevel = GetString(payload, "recommended_level")?.Trim().ToUpperInvariant();
+            var advice = GetString(payload, "advice")?.Trim();
+            var studyPlan = GetString(payload, "study_plan")?.Trim();
+            if (!IsValidCefrLevel(currentLevel) || !IsValidCefrLevel(recommendedLevel))
+                return Error("Cấp độ CEFR không hợp lệ.");
+            if (string.IsNullOrWhiteSpace(advice)) return Error("Vui lòng nhập nhận xét và lời khuyên học tập.");
+            if (string.IsNullOrWhiteSpace(studyPlan)) return Error("Vui lòng nhập kế hoạch học tập đề xuất.");
+            var consultation = _database.AddConsultation(new Consultation
+            {
+                Id = $"consult-{Guid.NewGuid():N}",
+                Expert_Id = authenticatedUser.Id,
+                Expert_Name = authenticatedUser.Name,
+                Student_Id = student.Id,
+                Student_Name = student.Name,
+                Current_Level = currentLevel!,
+                Recommended_Level = recommendedLevel!,
+                Advice = advice,
+                Study_Plan = studyPlan,
+                Strengths = GetStringList(payload, "strengths"),
+                Weaknesses = GetStringList(payload, "weaknesses"),
+                Created_At = DateTime.UtcNow.ToString("O")
+            });
+            return (new { success = true, consultation }, true);
+        }
+
         if (string.Equals(operation, "expert.submissions.list", StringComparison.Ordinal))
             return authenticatedUser.Role.Equals("expert", StringComparison.OrdinalIgnoreCase)
                 ? (new { success = true, submissions = _database.GetSubmissionsForExpert(authenticatedUser.Id) }, true)
                 : Error("Chỉ giảng viên mới có quyền xem danh sách bài nộp.");
+
+        if (string.Equals(operation, "expert.submission.grade", StringComparison.Ordinal))
+        {
+            if (!authenticatedUser.Role.Equals("expert", StringComparison.OrdinalIgnoreCase))
+                return Error("Chỉ giảng viên mới có quyền chấm bài.");
+            var submissionId = GetString(payload, "submission_id");
+            var score = GetDouble(payload, "score");
+            var feedback = GetString(payload, "feedback")?.Trim();
+            var assessedLevel = GetString(payload, "assessed_level")?.Trim().ToUpperInvariant();
+            if (string.IsNullOrWhiteSpace(submissionId)) return Error("Thiếu mã bài nộp.");
+            if (!score.HasValue || !double.IsFinite(score.Value) || score.Value is < 0 or > 10)
+                return Error("Điểm số phải thuộc thang điểm 0 đến 10.");
+            if (string.IsNullOrWhiteSpace(feedback)) return Error("Vui lòng nhập nhận xét trước khi lưu điểm.");
+            if (assessedLevel is not ("A1" or "A2" or "B1" or "B2" or "C1" or "C2"))
+                return Error("Cấp độ CEFR không hợp lệ.");
+            var submission = _database.GetSubmission(submissionId);
+            if (submission is null || _database.GetAssignment(submission.Assignment_Id)?.Expert_Id != authenticatedUser.Id)
+                return Error("Không tìm thấy bài nộp thuộc đề thi của giảng viên này.");
+            var gradedSubmission = _database.GradeSubmission(submissionId, score.Value, feedback, authenticatedUser.Name, assessedLevel);
+            return gradedSubmission is null
+                ? Error("Không lưu được kết quả chấm bài.")
+                : (new { success = true, submission = gradedSubmission }, true);
+        }
 
         if (string.Equals(operation, "expert.student.topics", StringComparison.Ordinal))
         {
@@ -587,6 +708,21 @@ public sealed class TcpSocketServer : BackgroundService
         payload.ValueKind == JsonValueKind.Object && payload.TryGetProperty(name, out var value) && value.TryGetDouble(out var result)
             ? result
             : null;
+
+    private static List<string> GetStringList(JsonElement payload, string name) =>
+        payload.ValueKind == JsonValueKind.Object
+        && payload.TryGetProperty(name, out var value)
+        && value.ValueKind == JsonValueKind.Array
+            ? value.EnumerateArray()
+                .Where(item => item.ValueKind == JsonValueKind.String)
+                .Select(item => item.GetString()?.Trim())
+                .Where(item => !string.IsNullOrWhiteSpace(item))
+                .Select(item => item!)
+                .ToList()
+            : new List<string>();
+
+    private static bool IsValidCefrLevel(string? level) =>
+        level is "A1" or "A2" or "B1" or "B2" or "C1" or "C2";
 
     private static async Task<byte[]> ReadPacketAsync(NetworkStream stream, CancellationToken cancellationToken)
     {

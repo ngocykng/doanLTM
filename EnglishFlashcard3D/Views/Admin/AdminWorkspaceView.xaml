@@ -33,56 +33,35 @@
                 </DockPanel>
             </GroupBox>
 
-            <Grid Margin="0,0,0,14">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="14"/>
-                    <ColumnDefinition Width="*"/>
-                </Grid.ColumnDefinitions>
-
-                <GroupBox Grid.Column="0" Header="Cấu hình Gemini AI">
-                    <StackPanel>
-                        <TextBlock Text="Model:" Foreground="#777777" FontSize="12" Margin="0,0,0,2"/>
-                        <TextBox Text="{Binding AiConfig.Model_Name, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8"/>
-                        <Grid Margin="0,0,0,8">
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="8"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                            <StackPanel Grid.Column="0"><TextBlock Text="Temperature:" Foreground="#777777" FontSize="12" Margin="0,0,0,2"/><TextBox Text="{Binding AiConfig.Temperature}"/></StackPanel>
-                            <StackPanel Grid.Column="2"><TextBlock Text="Max tokens:" Foreground="#777777" FontSize="12" Margin="0,0,0,2"/><TextBox Text="{Binding AiConfig.Max_Output_Tokens}"/></StackPanel>
-                        </Grid>
-                        <CheckBox Content="Anti repetition" IsChecked="{Binding AiConfig.Anti_Repetition}" Margin="0,0,0,8"/>
-                        <TextBlock Text="System Instruction:" Foreground="#777777" FontSize="12" Margin="0,0,0,2"/>
-                        <TextBox Text="{Binding AiConfig.System_Instruction, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" MinHeight="60" TextWrapping="Wrap" Margin="0,0,0,10"/>
-                        <Button Content="💾 LƯU CẤU HÌNH AI" Command="{Binding SaveAiConfigCommand}" Style="{StaticResource DuoBlueButton}" HorizontalAlignment="Left"/>
-                    </StackPanel>
-                </GroupBox>
-
-                <GroupBox Grid.Column="2" Header="Chương trình DAU">
-                    <DockPanel>
-                        <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
-                            <TextBox Text="{Binding CurriculumName, UpdateSourceTrigger=PropertyChanged}" ToolTip="Tên chủ đề DAU" Margin="0,0,0,8"/>
-                            <ComboBox ItemsSource="{Binding CefrLevels}" SelectedItem="{Binding CurriculumLevel}" Margin="0,0,0,8"/>
-                            <StackPanel Orientation="Horizontal">
-                                <Button Content="➕ Thêm chủ đề" Command="{Binding AddCurriculumCommand}" Style="{StaticResource DuoPrimaryButton}" Margin="0,0,8,0"/>
-                                <Button Content="🗑 Xóa đã chọn" Command="{Binding DeleteCurriculumCommand}" Style="{StaticResource DuoDangerButton}"/>
-                            </StackPanel>
+            <GroupBox Header="Chương trình học" Margin="0,0,0,14">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+                        <TextBox Text="{Binding CurriculumName, UpdateSourceTrigger=PropertyChanged}" ToolTip="Tên chủ đề học" Margin="0,0,0,8"/>
+                        <ComboBox ItemsSource="{Binding CefrLevels}" SelectedItem="{Binding CurriculumLevel}" Margin="0,0,0,8"/>
+                        <StackPanel Orientation="Horizontal">
+                            <Button Content="➕ Thêm chủ đề" Command="{Binding AddCurriculumCommand}" Style="{StaticResource DuoPrimaryButton}" Margin="0,0,8,0"/>
+                            <Button Content="🗑 Xóa đã chọn" Command="{Binding DeleteCurriculumCommand}" Style="{StaticResource DuoDangerButton}"/>
                         </StackPanel>
-                        <ListBox ItemsSource="{Binding Curriculum}" SelectedItem="{Binding SelectedCurriculum}" MinHeight="150">
-                            <ListBox.ItemTemplate>
-                                <DataTemplate>
-                                    <Border Background="#F7F7F7" BorderBrush="#E5E5E5" BorderThickness="1.5" CornerRadius="10" Padding="10,7">
-                                        <DockPanel>
-                                            <Border Background="#DDF4FF" CornerRadius="6" Padding="7,2" DockPanel.Dock="Right">
-                                                <TextBlock Text="{Binding Level}" Foreground="#1899D6" FontWeight="ExtraBold" FontSize="11"/>
-                                            </Border>
+                    </StackPanel>
+                    <ListBox ItemsSource="{Binding Curriculum}" SelectedItem="{Binding SelectedCurriculum}" MinHeight="150">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Border Background="#F7F7F7" BorderBrush="#E5E5E5" BorderThickness="1.5" CornerRadius="10" Padding="10,7">
+                                    <DockPanel>
+                                        <Border Background="#DDF4FF" CornerRadius="6" Padding="7,2" DockPanel.Dock="Right">
+                                            <TextBlock Text="{Binding Level}" Foreground="#1899D6" FontWeight="ExtraBold" FontSize="11"/>
+                                        </Border>
+                                        <StackPanel>
                                             <TextBlock Text="{Binding Name}" FontWeight="Bold" Foreground="#3C3C3C"/>
-                                        </DockPanel>
-                                    </Border>
-                                </DataTemplate>
-                            </ListBox.ItemTemplate>
-                        </ListBox>
-                    </DockPanel>
-                </GroupBox>
-            </Grid>
+                                            <TextBlock Text="{Binding CardCount, StringFormat='Flashcard: {0}'}" Foreground="#777777" FontSize="11"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </GroupBox>
 
             <GroupBox Header="API Logs">
                 <DataGrid ItemsSource="{Binding ApiLogs}" AutoGenerateColumns="False" IsReadOnly="True" MinHeight="180" Background="#FFFFFF" Foreground="#3C3C3C" BorderBrush="#E5E5E5">

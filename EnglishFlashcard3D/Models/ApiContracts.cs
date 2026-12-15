@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json.Serialization;
 
 namespace EnglishFlashcard3D.Models;
@@ -55,6 +56,9 @@ public class ApiTopic
 
     [JsonPropertyName("card_count")]
     public int CardCount { get; set; }
+
+    [JsonPropertyName("is_dau_curriculum")]
+    public bool Is_Dau_Curriculum { get; set; }
 }
 
 public class GenerateTopicResponse
@@ -573,19 +577,14 @@ public class ApiStats
     [JsonPropertyName("total_api_calls")] public int Total_Api_Calls { get; set; }
 }
 public class UsersResponse { [JsonPropertyName("users")] public List<AuthUser> Users { get; set; } = new(); }
-public class AiConfigResponse { [JsonPropertyName("config")] public ApiAiConfig Config { get; set; } = new(); }
-public class ApiAiConfig
-{
-    [JsonPropertyName("model_name")] public string Model_Name { get; set; } = "gemini-3.8-flash";
-    [JsonPropertyName("temperature")] public double Temperature { get; set; } = 0.4;
-    [JsonPropertyName("max_output_tokens")] public int Max_Output_Tokens { get; set; } = 4096;
-    [JsonPropertyName("anti_repetition")] public bool Anti_Repetition { get; set; } = true;
-    [JsonPropertyName("system_instruction")] public string System_Instruction { get; set; } = "";
-}
 public class ApiLogItem
 {
     [JsonPropertyName("id")] public string Id { get; set; } = "";
     [JsonPropertyName("timestamp")] public string Timestamp { get; set; } = "";
+    [JsonIgnore]
+    public string DisplayTimestamp => DateTimeOffset.TryParse(Timestamp, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var timestamp)
+        ? TimeZoneInfo.ConvertTimeBySystemTimeZoneId(timestamp, "SE Asia Standard Time").ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)
+        : Timestamp;
     [JsonPropertyName("method")] public string Method { get; set; } = "";
     [JsonPropertyName("endpoint")] public string Endpoint { get; set; } = "";
     [JsonPropertyName("status")] public int Status { get; set; }

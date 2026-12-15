@@ -172,6 +172,22 @@ public class JsonDatabase
     public List<Topic> GetTopicsForUser(string userId) => GetTopics()
         .Where(t => string.Equals(t.Owner_User_Id, userId, StringComparison.Ordinal)).ToList();
 
+    public List<Topic> GetAdminCurriculumTopics() => GetTopics()
+        .Select(topic => new Topic
+        {
+            Id = topic.Id,
+            Name = (topic.Is_Dau_Curriculum || topic.Name.StartsWith("DAU:", StringComparison.OrdinalIgnoreCase))
+                && topic.Name.StartsWith("DAU:", StringComparison.OrdinalIgnoreCase)
+                    ? topic.Name[4..].Trim()
+                    : topic.Name,
+            Created_At = topic.Created_At,
+            Card_Count = topic.Card_Count,
+            Level = topic.Level,
+            Is_Dau_Curriculum = topic.Is_Dau_Curriculum || topic.Name.StartsWith("DAU:", StringComparison.OrdinalIgnoreCase),
+            Department = topic.Department
+        })
+        .ToList();
+
     public List<Topic> ReplaceDauCurriculum(List<Topic> topics)
     {
         lock (_sync)

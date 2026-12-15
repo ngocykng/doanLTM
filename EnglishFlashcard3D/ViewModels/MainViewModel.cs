@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.IO;
 using System.Net.Sockets;
 using System.Text.Json;
@@ -61,7 +62,6 @@ public class MainViewModel : BaseViewModel
     private string _curriculumName = "";
     private string _curriculumLevel = "B1";
     private string _adminSummary = "Chưa tải dữ liệu quản trị";
-    private ApiAiConfig _aiConfig = new();
 
     // ==========================================
     // CÁC TRƯỜNG DÀNH CHO KHẢO THÍ F4
@@ -241,9 +241,8 @@ public class MainViewModel : BaseViewModel
         RefreshAdminCommand = new RelayCommand(_ => _ = LoadAdminAsync(), _ => IsRole("admin"));
         SyncMysqlCommand = new RelayCommand(_ => _ = SyncMysqlAsync(), _ => IsRole("admin"));
         SaveUserCommand = new RelayCommand(_ => _ = SaveUserAsync(), _ => IsRole("admin") && SelectedUser is not null);
-        SaveAiConfigCommand = new RelayCommand(_ => _ = SaveAiConfigAsync(), _ => IsRole("admin"));
         AddCurriculumCommand = new RelayCommand(_ => _ = AddCurriculumAsync(), _ => IsRole("admin") && !string.IsNullOrWhiteSpace(CurriculumName));
-        DeleteCurriculumCommand = new RelayCommand(_ => _ = DeleteCurriculumAsync(), _ => IsRole("admin") && SelectedCurriculum is not null);
+        DeleteCurriculumCommand = new RelayCommand(_ => _ = DeleteCurriculumAsync(), _ => IsRole("admin") && SelectedCurriculum?.Is_Dau_Curriculum == true);
     }
 
     public Flashcard3DViewModel FlashcardSession { get; }
@@ -277,6 +276,7 @@ public class MainViewModel : BaseViewModel
             {
                 if (value is not null && !string.IsNullOrWhiteSpace(value.Assessed_Cefr))
                     ConsultCurrentLevel = value.Assessed_Cefr;
+                _ = LoadExpertConsultationsAsync(value?.User?.Id);
                 RaiseCommandStates();
             }
         }
@@ -315,7 +315,6 @@ public class MainViewModel : BaseViewModel
     public ICommand OpenPathTopicCommand { get; }
 
     public ApiStats AdminStats { get; private set; } = new();
-    public ApiAiConfig AiConfig { get => _aiConfig; set => SetField(ref _aiConfig, value); }
     public AuthUser? CurrentUser { get => _currentUser; set { if (SetField(ref _currentUser, value)) { RaiseCommandStates(); OnPropertyChanged(nameof(IsStudent)); OnPropertyChanged(nameof(IsExpert)); OnPropertyChanged(nameof(IsAdmin)); OnPropertyChanged(nameof(IsAssessmentUser)); } } }
     public string RegisterName { get => _registerName; set => SetField(ref _registerName, value); }
     public bool IsRegistering { get => _isRegistering; set => SetField(ref _isRegistering, value); }
@@ -563,7 +562,6 @@ public class MainViewModel : BaseViewModel
     public ICommand RefreshAdminCommand { get; }
     public ICommand SyncMysqlCommand { get; }
     public ICommand SaveUserCommand { get; }
-    public ICommand SaveAiConfigCommand { get; }
     public ICommand AddCurriculumCommand { get; }
     public ICommand DeleteCurriculumCommand { get; }
     public ICommand AddQuizQuestionCommand { get; }
@@ -971,7 +969,7 @@ public class MainViewModel : BaseViewModel
         {
             RefreshF4Command, CreateAssignmentCommand, UpdateAssignmentCommand, DeleteAssignmentCommand,
             EditAssignmentCommand, ClearAssignmentFormCommand, SubmitWorkCommand, GradeWorkCommand,
-            RefreshAdminCommand, SyncMysqlCommand, SaveUserCommand, SaveAiConfigCommand, AddCurriculumCommand, DeleteCurriculumCommand,
+            RefreshAdminCommand, SyncMysqlCommand, SaveUserCommand, AddCurriculumCommand, DeleteCurriculumCommand,
             GenerateExamCommand, SaveExamDraftCommand, PublishExamCommand, PublishSelectedAssignmentCommand,
             ToggleShowAnswersCommand, StartExamCommand, SubmitExamCommand, CancelExamCommand,
             SendConsultationCommand, GenerateSkillAssignmentCommand
@@ -1024,14 +1022,15 @@ public class MainViewModel : BaseViewModel
                 SelectedProgressStudent = StudentProgressList.FirstOrDefault(item => item.User?.Id == previousStudentId)
                     ?? StudentProgressList.FirstOrDefault();
 
-                StatusMessage = $"Đã tải {StudentsList.Count} sinh viên, {StudentProgressList.Count} hồ sơ tiến độ, {Assignments.Count} bài tập và {Submissions.Count} bài nộp qua TCP. Tư vấn chưa hỗ trợ TCP.";
+                StatusMessage = $"Đã tải {StudentsList.Count} sinh viên, {StudentProgressList.Count} hồ sơ tiến độ, {Assignments.Count} bài tập và {Submissions.Count} bài nộp qua TCP.";
                 RaiseCommandStates();
             }
             else if (IsRole("student"))
             {
                 var assignmentsTask = _apiClient.GetStudentAssignmentsAsync();
                 var submissionsTask = _apiClient.GetStudentSubmissionsAsync(CurrentUser?.Id);
-                await Task.WhenAll(assignmentsTask, submissionsTask);
+                var consultationsTask = _apiClient.GetStudentConsultationsAsync();
+                await Task.WhenAll(assignmentsTask, submissionsTask, consultationsTask);
 
                 foreach (var item in assignmentsTask.Result) Assignments.Add(item);
                 foreach (var item in submissionsTask.Result)
@@ -1039,10 +1038,12 @@ public class MainViewModel : BaseViewModel
                     Submissions.Add(item);
                     StudentSubmissions.Add(item);
                 }
+                foreach (var consultation in consultationsTask.Result)
+                    Consultations.Add(consultation);
                 OnPropertyChanged(nameof(HasSubmittedSelectedExam));
                 OnPropertyChanged(nameof(CanStartSelectedExam));
                 RefreshGamificationStats();
-                StatusMessage = $"Đã tải {Assignments.Count} đề và {StudentSubmissions.Count} bài nộp qua TCP. Tư vấn hiện chưa hỗ trợ TCP.";
+                StatusMessage = $"Đã tải {Assignments.Count} đề, {StudentSubmissions.Count} bài nộp và {Consultations.Count} tư vấn qua TCP.";
             }
         }
         catch (Exception ex) when (ex is IOException or SocketException or JsonException or OperationCanceledException or NotSupportedException)
@@ -1362,7 +1363,9 @@ public class MainViewModel : BaseViewModel
     private async Task GradeWorkAsync()
     {
         if (SelectedSubmission is null) return;
-        if (!double.TryParse(GradeScore, out var score) || score < 0.0 || score > 10.0)
+        if ((!double.TryParse(GradeScore, NumberStyles.Number, CultureInfo.CurrentCulture, out var score)
+                && !double.TryParse(GradeScore, NumberStyles.Number, CultureInfo.InvariantCulture, out score))
+            || !double.IsFinite(score) || score < 0.0 || score > 10.0)
         {
             StatusMessage = "Điểm số phải thuộc thang điểm 0.0 đến 10.0 theo quy định.";
             return;
@@ -1386,7 +1389,12 @@ public class MainViewModel : BaseViewModel
                 StatusMessage = "Chấm bài thất bại.";
             }
         }
-        catch { StatusMessage = "Không kết nối được API để chấm bài."; }
+        catch (Exception ex)
+        {
+            StatusMessage = ex is TcpRequestException
+                ? $"Server từ chối lưu kết quả chấm: {ex.Message}"
+                : $"Không lưu được kết quả chấm qua TCP: {ex.Message}";
+        }
     }
 
     private async Task SendConsultationAsync()
@@ -1423,7 +1431,7 @@ public class MainViewModel : BaseViewModel
             if (ok)
             {
                 ConsultAdvice = "";
-                await LoadF4Async();
+                await LoadExpertConsultationsAsync(targetStudent.Id);
                 StatusMessage = $"Đã gửi tư vấn lộ trình học cho sinh viên {targetStudent.Name}.";
             }
             else
@@ -1431,7 +1439,30 @@ public class MainViewModel : BaseViewModel
                 StatusMessage = "Gửi tư vấn thất bại.";
             }
         }
-        catch { StatusMessage = "Không kết nối được API để gửi tư vấn."; }
+        catch (Exception ex)
+        {
+            StatusMessage = ex is TcpRequestException
+                ? $"Server từ chối gửi tư vấn: {ex.Message}"
+                : $"Không gửi được tư vấn qua TCP: {ex.Message}";
+        }
+    }
+
+    private async Task LoadExpertConsultationsAsync(string? studentId)
+    {
+        Consultations.Clear();
+        if (!IsRole("expert") || string.IsNullOrWhiteSpace(studentId)) return;
+        try
+        {
+            var consultations = await _apiClient.GetExpertConsultationsAsync(studentId);
+            if (SelectedProgressStudent?.User?.Id != studentId) return;
+            foreach (var consultation in consultations)
+                Consultations.Add(consultation);
+        }
+        catch (Exception ex) when (ex is IOException or SocketException or JsonException or OperationCanceledException or NotSupportedException)
+        {
+            if (SelectedProgressStudent?.User?.Id == studentId)
+                StatusMessage = $"Không tải được lịch sử tư vấn qua TCP: {ex.Message}";
+        }
     }
 
     private static List<string> SplitTags(string raw, string fallback)
@@ -1451,19 +1482,22 @@ public class MainViewModel : BaseViewModel
             var usersTask = _apiClient.GetUsersAsync();
             var statsTask = _apiClient.GetAdminStatsAsync();
             var logsTask = _apiClient.GetApiLogsAsync();
+            var curriculumTask = _apiClient.GetCurriculumAsync();
 
             var users = await usersTask;
             Users.Clear();
             foreach (var user in users) Users.Add(user);
             usersLoaded = true;
 
-            await Task.WhenAll(statsTask, logsTask);
+            await Task.WhenAll(statsTask, logsTask, curriculumTask);
             AdminStats = await statsTask;
             OnPropertyChanged(nameof(AdminStats));
             AdminSummary = $"Sinh viên: {AdminStats.Total_Students} | Chuyên gia: {AdminStats.Total_Experts} | Chủ đề: {AdminStats.Total_Topics} | Thẻ: {AdminStats.Total_Cards} | Bài tập: {AdminStats.Total_Assignments} | Bài nộp: {AdminStats.Total_Submissions} | Giao dịch: {AdminStats.Total_Api_Calls}";
             ApiLogs.Clear();
             foreach (var log in await logsTask) ApiLogs.Add(log);
-            StatusMessage = "Đã tải danh sách người dùng và dữ liệu quản trị qua TCP. Cấu hình AI và chương trình học chưa hỗ trợ TCP.";
+            Curriculum.Clear();
+            foreach (var topic in await curriculumTask) Curriculum.Add(topic);
+            StatusMessage = $"Đã tải người dùng, thống kê, log và {Curriculum.Count} chủ đề học qua TCP.";
         }
         catch (Exception ex) when (ex is IOException or SocketException or JsonException or OperationCanceledException)
         {
@@ -1480,12 +1514,6 @@ public class MainViewModel : BaseViewModel
         catch { StatusMessage = "Cập nhật người dùng thất bại."; }
     }
 
-    private async Task SaveAiConfigAsync()
-    {
-        try { StatusMessage = await _apiClient.UpdateAiConfigAsync(AiConfig) ? "Đã lưu cấu hình AI." : "Lưu cấu hình AI thất bại."; }
-        catch { StatusMessage = "Không kết nối được API để lưu cấu hình."; }
-    }
-
     private async Task SyncMysqlAsync()
     {
         try
@@ -1500,18 +1528,36 @@ public class MainViewModel : BaseViewModel
 
     private async Task AddCurriculumAsync()
     {
-        Curriculum.Add(new ApiTopic { Id = $"topic-dau-{Guid.NewGuid():N}", Name = CurriculumName.Trim(), Level = CurriculumLevel });
-        await SaveCurriculumAsync(); CurriculumName = "";
+        var topics = Curriculum.ToList();
+        topics.Add(new ApiTopic { Id = $"topic-dau-{Guid.NewGuid():N}", Name = CurriculumName.Trim(), Level = CurriculumLevel, Is_Dau_Curriculum = true });
+        if (await SaveCurriculumAsync(topics)) CurriculumName = "";
     }
     private async Task DeleteCurriculumAsync()
     {
-        if (SelectedCurriculum is not null) Curriculum.Remove(SelectedCurriculum);
-        await SaveCurriculumAsync();
+        if (SelectedCurriculum is null) return;
+        if (!SelectedCurriculum.Is_Dau_Curriculum) return;
+        var topics = Curriculum.Where(topic => topic.Id != SelectedCurriculum.Id).ToList();
+        await SaveCurriculumAsync(topics);
     }
-    private async Task SaveCurriculumAsync()
+    private async Task<bool> SaveCurriculumAsync(List<ApiTopic> topics)
     {
-        try { StatusMessage = await _apiClient.UpdateCurriculumAsync(Curriculum.ToList()) ? "Đã lưu chương trình DAU." : "Lưu chương trình thất bại."; }
-        catch { StatusMessage = "Không thể cập nhật chương trình DAU."; }
+        try
+        {
+            if (!await _apiClient.UpdateCurriculumAsync(topics))
+            {
+                StatusMessage = "Lưu chương trình học thất bại. Kiểm tra quyền Admin và dữ liệu chủ đề.";
+                return false;
+            }
+            Curriculum.Clear();
+            foreach (var topic in await _apiClient.GetCurriculumAsync()) Curriculum.Add(topic);
+            StatusMessage = "Đã lưu chương trình học.";
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or SocketException or JsonException or OperationCanceledException)
+        {
+            StatusMessage = $"Không thể cập nhật chương trình học: {ex.Message}";
+            return false;
+        }
     }
 
     // ==========================================

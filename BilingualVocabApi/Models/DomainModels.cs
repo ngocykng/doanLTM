@@ -345,7 +345,7 @@ public class AiConfig
 public class ApiLog
 {
     public string Id { get; set; } = string.Empty;
-    public string Timestamp { get; set; } = DateTime.UtcNow.ToString("O");
+    public string Timestamp { get; set; } = TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow, "SE Asia Standard Time").ToString("O");
     public string Endpoint { get; set; } = string.Empty;
     public string Method { get; set; } = string.Empty;
     public int Status { get; set; }

@@ -246,7 +246,17 @@ public sealed class TcpApplicationClient
             .ToList();
     }
     public Task<ApiSubmission?> GetSubmissionDetailAsync(string id) => Unsupported<ApiSubmission?>(nameof(GetSubmissionDetailAsync));
-    public Task<bool> GradeSubmissionAsync(string submissionId, double score, string feedback, string assessedLevel) => Unsupported<bool>(nameof(GradeSubmissionAsync));
+    public async Task<bool> GradeSubmissionAsync(string submissionId, double score, string feedback, string assessedLevel)
+    {
+        await _tcpClient.SendAsync("expert.submission.grade", new
+        {
+            submission_id = submissionId,
+            score,
+            feedback,
+            assessed_level = assessedLevel
+        }, CurrentToken);
+        return true;
+    }
     public async Task<List<ApiTopic>> GetStudentTopicsForExpertAsync(string studentId)
     {
         var packet = await _tcpClient.SendAsync("expert.student.topics", new { student_id = studentId }, CurrentToken);
@@ -343,9 +353,6 @@ public sealed class TcpApplicationClient
         }
     }
 
-    public Task<ApiAiConfig> GetAiConfigAsync() => Unsupported<ApiAiConfig>(nameof(GetAiConfigAsync));
-    public Task<bool> UpdateAiConfigAsync(ApiAiConfig config) => Unsupported<bool>(nameof(UpdateAiConfigAsync));
-
     public async Task<List<ApiLogItem>> GetApiLogsAsync()
     {
         var packet = await _tcpClient.SendAsync("admin.logs.list", new { }, CurrentToken);
@@ -366,11 +373,56 @@ public sealed class TcpApplicationClient
         _tcpClient.IsAvailableAsync(cancellationToken);
 
     public Task StopServerAsync() => Unsupported(nameof(StopServerAsync));
-    public Task<List<ApiTopic>> GetCurriculumAsync() => Unsupported<List<ApiTopic>>(nameof(GetCurriculumAsync));
-    public Task<bool> UpdateCurriculumAsync(List<ApiTopic> topics) => Unsupported<bool>(nameof(UpdateCurriculumAsync));
+    public async Task<List<ApiTopic>> GetCurriculumAsync()
+    {
+        var packet = await _tcpClient.SendAsync("admin.curriculum.list", new { }, CurrentToken);
+        return JsonSerializer.Deserialize<TopicsResponse>(packet.GetRawText(), JsonOptions)?.Topics
+            ?? throw new JsonException("TCP server không trả về chương trình học hợp lệ.");
+    }
+
+    public async Task<bool> UpdateCurriculumAsync(List<ApiTopic> topics)
+    {
+        try
+        {
+            await _tcpClient.SendAsync("admin.curriculum.update", new { topics }, CurrentToken);
+            return true;
+        }
+        catch (TcpRequestException)
+        {
+            return false;
+        }
+    }
+
     public Task<bool> SyncMysqlAsync() => Unsupported<bool>(nameof(SyncMysqlAsync));
-    public Task<List<ApiConsultation>> GetExpertConsultationsAsync(string? studentId = null) => Unsupported<List<ApiConsultation>>(nameof(GetExpertConsultationsAsync));
-    public Task<bool> CreateConsultationAsync(string studentId, string studentName, string currentLevel, string recommendedLevel, string advice, string studyPlan, List<string>? strengths = null, List<string>? weaknesses = null) => Unsupported<bool>(nameof(CreateConsultationAsync));
+    public async Task<List<ApiConsultation>> GetExpertConsultationsAsync(string? studentId = null)
+    {
+        if (string.IsNullOrWhiteSpace(studentId)) return new List<ApiConsultation>();
+        var packet = await _tcpClient.SendAsync("expert.consultations.list", new { student_id = studentId }, CurrentToken);
+        return JsonSerializer.Deserialize<ConsultationsResponse>(packet.GetRawText(), JsonOptions)?.Consultations
+            ?? throw new JsonException("TCP server không trả về lịch sử tư vấn.");
+    }
+
+    public async Task<bool> CreateConsultationAsync(string studentId, string studentName, string currentLevel, string recommendedLevel, string advice, string studyPlan, List<string>? strengths = null, List<string>? weaknesses = null)
+    {
+        await _tcpClient.SendAsync("expert.consultation.create", new
+        {
+            student_id = studentId,
+            current_level = currentLevel,
+            recommended_level = recommendedLevel,
+            advice,
+            study_plan = studyPlan,
+            strengths = strengths ?? new List<string>(),
+            weaknesses = weaknesses ?? new List<string>()
+        }, CurrentToken);
+        return true;
+    }
+
+    public async Task<List<ApiConsultation>> GetStudentConsultationsAsync(string? studentId = null)
+    {
+        var packet = await _tcpClient.SendAsync("student.consultations.list", new { }, CurrentToken);
+        return JsonSerializer.Deserialize<ConsultationsResponse>(packet.GetRawText(), JsonOptions)?.Consultations
+            ?? throw new JsonException("TCP server không trả về lịch sử tư vấn.");
+    }
 
     public async Task<List<ApiStudentProgressItem>> GetStudentsProgressAsync()
     {
@@ -378,7 +430,6 @@ public sealed class TcpApplicationClient
         return JsonSerializer.Deserialize<StudentsProgressResponse>(packet.GetRawText(), JsonOptions)?.Students
             ?? throw new JsonException("TCP server không trả về danh sách tiến độ sinh viên hợp lệ.");
     }
-    public Task<List<ApiConsultation>> GetStudentConsultationsAsync(string? studentId = null) => Unsupported<List<ApiConsultation>>(nameof(GetStudentConsultationsAsync));
 
     private static Task<T> Unsupported<T>(string operation) =>
         Task.FromException<T>(new NotSupportedException($"Chức năng '{operation}' chưa được chuyển sang giao thức TCP."));
