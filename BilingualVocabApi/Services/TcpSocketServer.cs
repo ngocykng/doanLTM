@@ -12,7 +12,7 @@ namespace BilingualVocabApi.Services;
 
 public sealed class TcpSocketServer : BackgroundService
 {
-    private const int MaxPacketLength = 1_048_576;
+    private const int MaxPacketLength = 4_194_304;
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
@@ -22,16 +22,18 @@ public sealed class TcpSocketServer : BackgroundService
     private readonly JsonDatabase _database;
     private readonly TokenService _tokens;
     private readonly GeminiGenerationService _gemini;
+    private readonly ServerLogEventHub _logHub;
     private readonly ILogger<TcpSocketServer> _logger;
     private readonly IPAddress _bindAddress;
     private readonly int _port;
     private TcpListener? _listener;
 
-    public TcpSocketServer(IConfiguration configuration, JsonDatabase database, TokenService tokens, GeminiGenerationService gemini, ILogger<TcpSocketServer> logger)
+    public TcpSocketServer(IConfiguration configuration, JsonDatabase database, TokenService tokens, GeminiGenerationService gemini, ServerLogEventHub logHub, ILogger<TcpSocketServer> logger)
     {
         _database = database;
         _tokens = tokens;
         _gemini = gemini;
+        _logHub = logHub;
         _logger = logger;
         var host = configuration["TcpServerHost"] ?? "0.0.0.0";
         if (!IPAddress.TryParse(host, out var bindAddress))
@@ -86,27 +88,69 @@ public sealed class TcpSocketServer : BackgroundService
                 var request = JsonSerializer.Deserialize<TcpRequest>(requestBytes, JsonOptions)
                     ?? throw new JsonException("TCP request packet is empty.");
                 var operation = request.Operation?.Trim();
+                var isMonitorOp = string.Equals(operation, "monitor.snapshot", StringComparison.Ordinal)
+                    || string.Equals(operation, "monitor.clear", StringComparison.Ordinal);
+                var userEmail = GetString(request.Payload, "email") ?? ResolveUserEmail(request.Token);
                 object response;
                 bool accepted;
+                using var _ = isMonitorOp ? null : ServerLogEventHub.BeginFeatureScope(operation);
                 try
                 {
                     (response, accepted) = await DispatchAsync(operation, request.Payload, request.Token, stoppingToken);
+                    if (!accepted && !isMonitorOp)
+                    {
+                        _logHub.AddError(
+                            "Feature",
+                            operation ?? "(missing operation)",
+                            "FeatureError",
+                            ExtractErrorMessage(response),
+                            $"Client: {remoteIp}:{remote?.Port}",
+                            remoteIp,
+                            userEmail);
+                    }
                 }
                 catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or JsonException or IOException or DbException or UnauthorizedAccessException
                     || ex is OperationCanceledException && !stoppingToken.IsCancellationRequested)
                 {
+                    var clientError = ex is DbException or IOException or UnauthorizedAccessException
+                        ? "Không lưu được dữ liệu trên server. Kiểm tra kết nối database và quyền ghi dữ liệu."
+                        : ex.Message;
                     response = new
                     {
                         success = false,
-                        error = ex is DbException or IOException or UnauthorizedAccessException
-                            ? "Không lưu được dữ liệu trên server. Kiểm tra kết nối database và quyền ghi dữ liệu."
-                            : ex.Message
+                        error = clientError
                     };
                     accepted = false;
+                    _logHub.AddError(
+                        ex is DbException ? "MySQL" : "TCP",
+                        operation ?? "(missing operation)",
+                        ex.GetType().Name,
+                        ex.Message,
+                        ex.ToString(),
+                        remoteIp,
+                        userEmail);
                     _logger.LogWarning(ex, "TCP operation {Operation} failed for client {ClientAddress}:{ClientPort}", operation, remoteIp, remote?.Port);
                 }
+                catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
+                {
+                    response = new
+                    {
+                        success = false,
+                        error = $"Lỗi nội bộ server: {ex.Message}"
+                    };
+                    accepted = false;
+                    _logHub.AddError(
+                        "Server",
+                        operation ?? "(missing operation)",
+                        ex.GetType().Name,
+                        ex.Message,
+                        ex.ToString(),
+                        remoteIp,
+                        userEmail);
+                    _logger.LogError(ex, "Unexpected error in TCP operation {Operation} from {ClientAddress}:{ClientPort}", operation, remoteIp, remote?.Port);
+                }
 
-                if (!string.Equals(operation, "monitor.snapshot", StringComparison.Ordinal))
+                if (!isMonitorOp)
                 {
                     var isLogin = string.Equals(operation, "auth.login", StringComparison.Ordinal);
                     _database.AddApiLog(new ApiLog
@@ -118,13 +162,13 @@ public sealed class TcpSocketServer : BackgroundService
                             : operation ?? "(missing operation)",
                         Method = "TCP",
                         Status = accepted ? 1 : 0,
-                        User_Email = isLogin ? GetString(request.Payload, "email") : null,
+                        User_Email = isLogin ? GetString(request.Payload, "email") : userEmail,
                         Client_Ip = remoteIp
                     });
                 }
 
                 await WritePacketAsync(stream, JsonSerializer.SerializeToUtf8Bytes(response, JsonOptions), stoppingToken);
-                if (!string.Equals(operation, "monitor.snapshot", StringComparison.Ordinal))
+                if (!isMonitorOp)
                 {
                     _logger.LogInformation("TCP {Operation} request from {ClientAddress}:{ClientPort} completed with accepted={Accepted}",
                         operation, remoteIp, remote?.Port, accepted);
@@ -135,6 +179,7 @@ public sealed class TcpSocketServer : BackgroundService
             }
             catch (Exception ex) when (ex is IOException or SocketException or JsonException)
             {
+                _logHub.AddError("TCP", "Packet", ex.GetType().Name, ex.Message, ex.ToString(), remoteIp);
                 _logger.LogWarning(ex, "Failed to process TCP packet from {ClientAddress}:{ClientPort}", remoteIp, remote?.Port);
             }
         }
@@ -150,8 +195,18 @@ public sealed class TcpSocketServer : BackgroundService
                 status = "online",
                 server_address = _bindAddress.ToString(),
                 port = _port,
-                logs = _database.GetApiLogs(500)
+                logs = _database.GetApiLogs(300),
+                error_logs = _logHub.GetErrorLogs(300),
+                mysql_logs = _logHub.GetMySqlLogs(300)
             }, true);
+        }
+
+        if (string.Equals(operation, "monitor.clear", StringComparison.Ordinal))
+        {
+            var target = GetString(payload, "target") ?? "all";
+            if (target is "errors" or "all") _logHub.ClearErrors();
+            if (target is "mysql" or "all") _logHub.ClearMySqlLogs();
+            return (new { success = true }, true);
         }
 
         if (string.Equals(operation, "auth.login", StringComparison.Ordinal))
@@ -166,11 +221,13 @@ public sealed class TcpSocketServer : BackgroundService
                 _database.UpgradePasswordHash(storedUser.Id, password);
             _database.UpdateUser(storedUser.Id, new Dictionary<string, object?> { ["last_active"] = "Vừa mới" });
             var user = _database.GetUser(storedUser.Id)!;
-            return (new { success = true, user, token = _tokens.IssueToken(user.Id) }, true);
+            return (new { success = true, user, token = _tokens.IssueToken(user.Id), features = _database.GetFeatureToggles() }, true);
         }
 
         if (string.Equals(operation, "auth.register", StringComparison.Ordinal))
         {
+            if (!_database.IsFeatureEnabled("student_registration"))
+                return Error("Chức năng «Đăng ký tài khoản sinh viên mới» hiện đang bị Quản trị viên tạm tắt.");
             var email = GetString(payload, "email");
             var name = GetString(payload, "name");
             var password = GetString(payload, "password");
@@ -198,6 +255,35 @@ public sealed class TcpSocketServer : BackgroundService
         var authenticatedUser = GetAuthenticatedUser(token);
         if (authenticatedUser is null) return Error("Phiên đăng nhập không hợp lệ hoặc tài khoản không có quyền truy cập.");
 
+        if (string.Equals(operation, "features.status", StringComparison.Ordinal))
+            return (new { success = true, features = _database.GetFeatureToggles() }, true);
+
+        if (string.Equals(operation, "admin.features.list", StringComparison.Ordinal))
+            return authenticatedUser.Role.Equals("admin", StringComparison.OrdinalIgnoreCase)
+                ? (new { success = true, features = _database.GetFeatureToggles() }, true)
+                : Error("Chỉ Admin mới có quyền xem danh sách chức năng.");
+
+        if (string.Equals(operation, "admin.feature.toggle", StringComparison.Ordinal))
+        {
+            if (!authenticatedUser.Role.Equals("admin", StringComparison.OrdinalIgnoreCase))
+                return Error("Chỉ Admin mới có quyền bật hoặc tắt chức năng.");
+            var key = GetString(payload, "key");
+            var isEnabled = GetBool(payload, "is_enabled");
+            if (string.IsNullOrWhiteSpace(key) || !isEnabled.HasValue)
+                return Error("Thiếu mã chức năng hoặc trạng thái bật/tắt.");
+            var updated = _database.SetFeatureToggle(key.Trim(), isEnabled.Value);
+            return updated is null
+                ? Error("Không tìm thấy chức năng cần cập nhật.")
+                : (new { success = true, feature = updated, features = _database.GetFeatureToggles() }, true);
+        }
+
+        if (!authenticatedUser.Role.Equals("admin", StringComparison.OrdinalIgnoreCase))
+        {
+            var disabledError = CheckRequiredFeatures(operation);
+            if (disabledError is not null)
+                return Error(disabledError);
+        }
+
         if (string.Equals(operation, "admin.stats", StringComparison.Ordinal))
             return authenticatedUser.Role.Equals("admin", StringComparison.OrdinalIgnoreCase)
                 ? (new { success = true, stats = _database.GetAdminStats() }, true)
@@ -207,6 +293,11 @@ public sealed class TcpSocketServer : BackgroundService
             return authenticatedUser.Role.Equals("admin", StringComparison.OrdinalIgnoreCase)
                 ? (new { success = true, logs = _database.GetApiLogs(100) }, true)
                 : Error("Chỉ Admin mới có quyền thực hiện thao tác này.");
+
+        if (string.Equals(operation, "admin.role-activities.list", StringComparison.Ordinal))
+            return authenticatedUser.Role.Equals("admin", StringComparison.OrdinalIgnoreCase)
+                ? (new { success = true, activities = _database.GetRoleActivities(250) }, true)
+                : Error("Chỉ Admin mới có quyền xem hoạt động các vai trò.");
 
         if (string.Equals(operation, "admin.curriculum.list", StringComparison.Ordinal))
             return authenticatedUser.Role.Equals("admin", StringComparison.OrdinalIgnoreCase)
@@ -270,21 +361,50 @@ public sealed class TcpSocketServer : BackgroundService
                 ? (new { success = true, users = _database.GetUsers() }, true)
                 : Error("Quyền truy cập bị từ chối.");
 
+        if (string.Equals(operation, "specialist.assignments.list", StringComparison.Ordinal))
+            return authenticatedUser.Role.Equals("specialist", StringComparison.OrdinalIgnoreCase)
+                ? (new { success = true, assignments = _database.GetAssignmentsForSpecialist() }, true)
+                : Error("Chỉ chuyên gia mới có quyền xem danh sách đề kiểm tra chờ duyệt.");
+
+        if (string.Equals(operation, "specialist.assignment.review", StringComparison.Ordinal))
+        {
+            if (!authenticatedUser.Role.Equals("specialist", StringComparison.OrdinalIgnoreCase))
+                return Error("Chỉ chuyên gia mới có quyền phê duyệt hoặc từ chối bài kiểm tra.");
+            var assignmentId = GetString(payload, "assignment_id");
+            var decision = GetString(payload, "decision")?.Trim().ToLowerInvariant();
+            var rejectionReason = GetString(payload, "rejection_reason")?.Trim();
+            if (string.IsNullOrWhiteSpace(assignmentId)) return Error("Thiếu mã bài kiểm tra.");
+            if (decision is not ("approved" or "rejected"))
+                return Error("Quyết định phải là approved (đồng ý) hoặc rejected (từ chối).");
+            if (decision == "rejected" && string.IsNullOrWhiteSpace(rejectionReason))
+                return Error("Vui lòng nhập lý do từ chối bài kiểm tra.");
+            var assignment = _database.GetAssignment(assignmentId);
+            if (assignment is null || (assignment.Status != "published" && !string.IsNullOrWhiteSpace(assignment.Status)))
+                return Error("Không tìm thấy bài kiểm tra đã giao cho sinh viên.");
+            var updated = _database.ReviewAssignmentApproval(assignment.Id, decision, rejectionReason, authenticatedUser.Name);
+            return updated is null
+                ? Error("Không cập nhật được trạng thái duyệt bài kiểm tra.")
+                : (new { success = true, assignment = updated }, true);
+        }
+
         if (string.Equals(operation, "expert.students.progress", StringComparison.Ordinal))
             return authenticatedUser.Role.Equals("expert", StringComparison.OrdinalIgnoreCase)
+                || authenticatedUser.Role.Equals("specialist", StringComparison.OrdinalIgnoreCase)
                 ? (new { success = true, students = _database.GetStudentProgress() }, true)
-                : Error("Chỉ giảng viên mới có quyền xem tiến độ sinh viên.");
+                : Error("Chỉ giảng viên hoặc chuyên gia mới có quyền xem tiến độ sinh viên.");
 
         if (string.Equals(operation, "expert.consultations.list", StringComparison.Ordinal))
         {
-            if (!authenticatedUser.Role.Equals("expert", StringComparison.OrdinalIgnoreCase))
-                return Error("Chỉ giảng viên mới có quyền xem lịch sử tư vấn.");
+            var isExpert = authenticatedUser.Role.Equals("expert", StringComparison.OrdinalIgnoreCase);
+            var isSpecialist = authenticatedUser.Role.Equals("specialist", StringComparison.OrdinalIgnoreCase);
+            if (!isExpert && !isSpecialist)
+                return Error("Chỉ giảng viên hoặc chuyên gia mới có quyền xem lịch sử tư vấn.");
             var studentId = GetString(payload, "student_id");
             if (string.IsNullOrWhiteSpace(studentId)
                 || _database.GetUser(studentId) is not { Role: "student", Status: "active" })
                 return Error("Không tìm thấy sinh viên đang hoạt động.");
             var consultations = _database.GetConsultations(studentId)
-                .Where(consultation => consultation.Expert_Id == authenticatedUser.Id)
+                .Where(consultation => isSpecialist || consultation.Expert_Id == authenticatedUser.Id)
                 .ToList();
             return (new { success = true, consultations }, true);
         }
@@ -296,8 +416,9 @@ public sealed class TcpSocketServer : BackgroundService
 
         if (string.Equals(operation, "expert.consultation.create", StringComparison.Ordinal))
         {
-            if (!authenticatedUser.Role.Equals("expert", StringComparison.OrdinalIgnoreCase))
-                return Error("Chỉ giảng viên mới có quyền gửi tư vấn.");
+            if (!authenticatedUser.Role.Equals("expert", StringComparison.OrdinalIgnoreCase)
+                && !authenticatedUser.Role.Equals("specialist", StringComparison.OrdinalIgnoreCase))
+                return Error("Chỉ giảng viên hoặc chuyên gia mới có quyền gửi tư vấn.");
             var studentId = GetString(payload, "student_id");
             var student = string.IsNullOrWhiteSpace(studentId) ? null : _database.GetUser(studentId);
             if (student is not { Role: "student", Status: "active" })
@@ -407,7 +528,8 @@ public sealed class TcpSocketServer : BackgroundService
                 Target_Student_Name = create.Target_Student_Name,
                 Topic_Ids = create.Topic_Ids,
                 Topic_Names = create.Topic_Names,
-                Status = "draft"
+                Status = "draft",
+                Approval_Status = "pending"
             };
             return (new { success = true, assignment = _database.AddAssignment(assignment) }, true);
         }
@@ -492,7 +614,8 @@ public sealed class TcpSocketServer : BackgroundService
                 Status = create.Status,
                 Show_Answers = create.Show_Answers,
                 Exam_Structure = create.Exam_Structure,
-                Max_Score = create.Exam_Structure.Total_Score
+                Max_Score = create.Exam_Structure.Total_Score,
+                Approval_Status = "pending"
             };
             return (new { success = true, assignment = _database.AddAssignment(assignment) }, true);
         }
@@ -531,8 +654,8 @@ public sealed class TcpSocketServer : BackgroundService
             if (target is null) return Error("Không tìm thấy người dùng.");
             if (target.Id == "user-admin-root" || target.Email.Equals("admin@123", StringComparison.OrdinalIgnoreCase))
                 return Error("Không thể thay đổi tài khoản quản trị cố định.");
-            if (role is not null && role is not ("student" or "expert"))
-                return Error("Vai trò chỉ có thể là student hoặc expert.");
+            if (role is not null && role is not ("student" or "expert" or "specialist"))
+                return Error("Vai trò chỉ có thể là student, expert hoặc specialist.");
             var updates = new Dictionary<string, object?>();
             if (role is not null) updates["role"] = role;
             if (status is not null) updates["status"] = status;
@@ -679,11 +802,52 @@ public sealed class TcpSocketServer : BackgroundService
         Difficulty = string.IsNullOrWhiteSpace(generated.Difficulty) ? level : generated.Difficulty.Trim().ToUpperInvariant()
     };
 
+    private string? CheckRequiredFeatures(string? operation)
+    {
+        var keys = operation switch
+        {
+            "vocab.topics.list" or "vocab.cards.list" or "vocab.topic.delete" or "vocab.card.toggle-learned" or "vocab.card.review"
+                => new[] { "vocab_flashcards" },
+            "vocab.topic.create" or "vocab.cards.generate"
+                => new[] { "vocab_flashcards", "ai_generation" },
+            "student.assignments.list" or "student.assignment.detail" or "student.exam.submit" or "student.submissions.list"
+                => new[] { "student_exams" },
+            "expert.exam.generate" or "expert.assignment.generate-draft"
+                => new[] { "expert_management", "ai_generation" },
+            "expert.assignments.list" or "expert.assignment.create" or "expert.assignment.update" or "expert.assignment.delete"
+                or "expert.assignment.publish" or "expert.assignment.show-answers" or "expert.exam.save"
+                or "expert.submissions.list" or "expert.submission.grade"
+                => new[] { "expert_management" },
+            "specialist.assignments.list" or "specialist.assignment.review"
+                => new[] { "specialist_review" },
+            "expert.consultations.list" or "expert.consultation.create" or "student.consultations.list"
+                => new[] { "student_consultation" },
+            _ => Array.Empty<string>()
+        };
+
+        foreach (var key in keys)
+        {
+            var feature = _database.GetFeatureToggle(key);
+            if (feature is { Is_Enabled: false })
+                return $"Chức năng «{feature.Name}» hiện đang bị Quản trị viên tạm tắt.";
+        }
+        return null;
+    }
+
     private User? GetAuthenticatedUser(string? token)
     {
         if (!_tokens.TryValidateToken(token, out var userId)) return null;
         var user = _database.GetUser(userId);
         return user is { Status: "active" } ? user : null;
+    }
+
+    private string? ResolveUserEmail(string? token) =>
+        _tokens.TryValidateToken(token, out var userId) ? _database.GetUser(userId)?.Email : null;
+
+    private static string ExtractErrorMessage(object response)
+    {
+        var prop = response.GetType().GetProperty("error");
+        return prop?.GetValue(response)?.ToString() ?? "Yêu cầu bị từ chối.";
     }
 
     private static (object Response, bool Accepted) Error(string message) =>

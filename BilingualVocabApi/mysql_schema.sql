@@ -98,7 +98,11 @@ CREATE TABLE IF NOT EXISTS assignments (
     topic_names_json LONGTEXT NULL,
     status VARCHAR(32) NOT NULL DEFAULT 'draft',
     show_answers TINYINT(1) NOT NULL DEFAULT 0,
-    exam_structure_json LONGTEXT NULL
+    exam_structure_json LONGTEXT NULL,
+    approval_status VARCHAR(32) NOT NULL DEFAULT 'approved',
+    rejection_reason TEXT NULL,
+    reviewed_by VARCHAR(255) NULL,
+    reviewed_at VARCHAR(64) NULL
 );
 
 CREATE TABLE IF NOT EXISTS submissions (
@@ -164,4 +168,13 @@ CREATE TABLE IF NOT EXISTS api_logs (
     user_email VARCHAR(255) NULL,
     client_ip VARCHAR(64) NULL,
     tokens_used INT NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS feature_toggles (
+    `key` VARCHAR(64) PRIMARY KEY,
+    name VARCHAR(255) NOT NULL,
+    role_scope VARCHAR(64) NOT NULL,
+    description TEXT NOT NULL,
+    is_enabled TINYINT(1) NOT NULL DEFAULT 1,
+    updated_at VARCHAR(64) NOT NULL
 );

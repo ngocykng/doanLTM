@@ -143,7 +143,7 @@
                             Visibility="{Binding HasGeneratedExam, Converter={StaticResource BooleanToVisibilityConverter}}">
                         <DockPanel LastChildFill="False">
                             <Button Content="💾 LƯU BẢN NHÁP" Command="{Binding SaveExamDraftCommand}" Style="{StaticResource DuoOutlineButton}" Foreground="#777777" DockPanel.Dock="Left"/>
-                            <Button Content="🚀 GIAO NGAY CHO SINH VIÊN" Command="{Binding PublishExamCommand}" Style="{StaticResource DuoPrimaryButton}" DockPanel.Dock="Right"/>
+                            <Button Content="🚀 GIAO CHO CHUYÊN GIA" Command="{Binding PublishExamCommand}" Style="{StaticResource DuoPrimaryButton}" DockPanel.Dock="Right"/>
                         </DockPanel>
                     </Border>
                 </Grid>
@@ -255,6 +255,9 @@
                                     <StackPanel>
                                         <DockPanel>
                                             <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                                                <Border Background="{Binding ApprovalBadgeBackground}" CornerRadius="6" Padding="7,2" Margin="0,0,6,0">
+                                                    <TextBlock Text="{Binding ApprovalDisplayStatus}" Foreground="{Binding ApprovalBadgeForeground}" FontSize="11" FontWeight="ExtraBold"/>
+                                                </Border>
                                                 <Border Background="#F0FBE8" CornerRadius="6" Padding="7,2" Margin="0,0,6,0">
                                                     <TextBlock Text="{Binding Status}" Foreground="#58A700" FontSize="11" FontWeight="ExtraBold"/>
                                                 </Border>
@@ -262,6 +265,8 @@
                                             </StackPanel>
                                             <TextBlock Text="{Binding Title}" FontWeight="ExtraBold" FontSize="14.5" Foreground="#3C3C3C" TextWrapping="Wrap" Margin="0,0,8,0"/>
                                         </DockPanel>
+                                        <TextBlock Text="{Binding Rejection_Reason, StringFormat='Lý do từ chối: {0}'}" Foreground="#B42318" FontWeight="Bold" FontSize="11.5" TextWrapping="Wrap" Margin="0,4,0,0"
+                                                   Visibility="{Binding Rejection_Reason, Converter={StaticResource HasValueToVisibilityConverter}}"/>
                                         <WrapPanel Margin="0,6,0,0">
                                             <Border Background="#DDF4FF" CornerRadius="6" Padding="7,2" Margin="0,0,6,2"><TextBlock Text="{Binding Skill}" Foreground="#1899D6" FontSize="11" FontWeight="ExtraBold"/></Border>
                                             <Border Background="#F0FBE8" CornerRadius="6" Padding="7,2" Margin="0,0,6,2"><TextBlock Text="{Binding Target_Level}" Foreground="#58A700" FontSize="11" FontWeight="ExtraBold"/></Border>

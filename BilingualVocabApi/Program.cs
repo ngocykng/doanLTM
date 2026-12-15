@@ -47,6 +47,7 @@ var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
 {
     ContentRootPath = contentRoot
 });
+builder.Services.AddSingleton<ServerLogEventHub>();
 builder.Services.AddSingleton<JsonDatabase>();
 builder.Services.AddSingleton<TokenService>();
 builder.Services.AddSingleton<GeminiGenerationService>();

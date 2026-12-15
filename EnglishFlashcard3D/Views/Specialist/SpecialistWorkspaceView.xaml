@@ -1,0 +1,320 @@
+<UserControl x:Class="EnglishFlashcard3D.Views.Specialist.SpecialistWorkspaceView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d">
+    <Grid Margin="4">
+        <!-- 1. XEM & THẨM ĐỊNH BÀI KIỂM TRA GIẢNG VIÊN GIAO CHO SINH VIÊN -->
+        <Grid Visibility="{Binding CurrentNavPage, Converter={StaticResource EqualityToVisibilityConverter}, ConverterParameter=SpecialistApprovals}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="390"/>
+                <ColumnDefinition Width="14"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0" Style="{StaticResource DuoCardBorder}">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                        <DockPanel Margin="0,0,0,8">
+                            <TextBlock Text="📋 Bài kiểm tra cần thẩm định" FontSize="17" FontWeight="ExtraBold" Foreground="#3C3C3C" VerticalAlignment="Center"/>
+                            <Button Content="↻" Command="{Binding RefreshF4Command}" Style="{StaticResource DuoOutlineButton}" DockPanel.Dock="Right" Padding="10,5"/>
+                        </DockPanel>
+                        <ComboBox ItemsSource="{Binding SpecialistFilterOptions}" SelectedItem="{Binding SelectedSpecialistFilter}"/>
+                    </StackPanel>
+
+                    <ListBox ItemsSource="{Binding FilteredSpecialistAssignments}" SelectedItem="{Binding SelectedSpecialistAssignment}">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Border Background="#FFFFFF" BorderBrush="#E5E5E5" BorderThickness="2,2,2,4" CornerRadius="14" Padding="12">
+                                    <StackPanel>
+                                        <DockPanel>
+                                            <Border Background="{Binding ApprovalBadgeBackground}" CornerRadius="6" Padding="7,2" DockPanel.Dock="Right" VerticalAlignment="Top">
+                                                <TextBlock Text="{Binding ApprovalDisplayStatus}" Foreground="{Binding ApprovalBadgeForeground}" FontSize="11" FontWeight="ExtraBold"/>
+                                            </Border>
+                                            <TextBlock Text="{Binding Title}" FontWeight="ExtraBold" FontSize="14" Foreground="#3C3C3C" TextWrapping="Wrap" Margin="0,0,8,0"/>
+                                        </DockPanel>
+                                        <WrapPanel Margin="0,6,0,0">
+                                            <Border Background="#DDF4FF" CornerRadius="6" Padding="7,2" Margin="0,0,6,2"><TextBlock Text="{Binding Skill}" Foreground="#1899D6" FontSize="11" FontWeight="ExtraBold"/></Border>
+                                            <Border Background="#F0FBE8" CornerRadius="6" Padding="7,2" Margin="0,0,6,2"><TextBlock Text="{Binding Target_Level}" Foreground="#58A700" FontSize="11" FontWeight="ExtraBold"/></Border>
+                                            <Border Background="#FFF7D6" CornerRadius="6" Padding="7,2" Margin="0,0,6,2"><TextBlock Text="{Binding Duration_Minutes, StringFormat='{}{0} phút'}" Foreground="#CC7800" FontSize="11" FontWeight="Bold"/></Border>
+                                        </WrapPanel>
+                                        <TextBlock Text="{Binding Expert_Name, StringFormat='Giảng viên: {0}'}" Foreground="#555555" FontWeight="Bold" FontSize="11.5" Margin="0,5,0,0"/>
+                                        <TextBlock Text="{Binding Target_Student_Name, StringFormat='Giao cho sinh viên: {0}'}" Foreground="#A560E8" FontWeight="Bold" FontSize="11.5" Margin="0,2,0,0"
+                                                   Visibility="{Binding Target_Student_Name, Converter={StaticResource HasValueToVisibilityConverter}}"/>
+                                        <TextBlock Text="{Binding Rejection_Reason, StringFormat='Lý do từ chối: {0}'}" Foreground="#B42318" FontWeight="SemiBold" FontSize="11.5" TextWrapping="Wrap" Margin="0,4,0,0"
+                                                   Visibility="{Binding Rejection_Reason, Converter={StaticResource HasValueToVisibilityConverter}}"/>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </Border>
+
+            <Border Grid.Column="2" Style="{StaticResource DuoCardBorder}">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto">
+                        <StackPanel>
+                            <DockPanel Margin="0,0,0,10">
+                                <Border Background="{Binding SelectedSpecialistAssignment.ApprovalBadgeBackground, FallbackValue='#F7F7F7'}" CornerRadius="8" Padding="10,4" DockPanel.Dock="Right" VerticalAlignment="Center"
+                                        Visibility="{Binding HasSelectedSpecialistAssignment, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                    <TextBlock Text="{Binding SelectedSpecialistAssignment.ApprovalDisplayStatus}" Foreground="{Binding SelectedSpecialistAssignment.ApprovalBadgeForeground, FallbackValue='#3C3C3C'}" FontWeight="ExtraBold" FontSize="12"/>
+                                </Border>
+                                <TextBlock Text="NỘI DUNG BÀI KIỂM TRA GIẢNG VIÊN GIAO" FontSize="18" FontWeight="ExtraBold" Foreground="#1899D6" VerticalAlignment="Center"/>
+                            </DockPanel>
+
+                            <TextBlock Text="Chọn một bài kiểm tra ở danh sách bên trái để xem nội dung chi tiết và quyết định đồng ý hay từ chối."
+                                       Foreground="#777777" FontWeight="SemiBold" TextWrapping="Wrap"
+                                       Visibility="{Binding HasSelectedSpecialistAssignment, Converter={StaticResource HasValueToVisibilityConverter}, ConverterParameter=invert}"/>
+
+                            <StackPanel Visibility="{Binding HasSelectedSpecialistAssignment, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                <Border Background="#F7F7F7" BorderBrush="#E5E5E5" BorderThickness="2" CornerRadius="14" Padding="14" Margin="0,0,0,12">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding SelectedSpecialistAssignment.Title}" FontSize="16.5" FontWeight="ExtraBold" Foreground="#3C3C3C" TextWrapping="Wrap"/>
+                                        <WrapPanel Margin="0,8,0,0">
+                                            <TextBlock Text="{Binding SelectedSpecialistAssignment.Expert_Name, StringFormat='👨‍🏫 Giảng viên: {0}   '}" Foreground="#3C3C3C" FontWeight="Bold" FontSize="12.5"/>
+                                            <TextBlock Text="{Binding SelectedSpecialistAssignment.Target_Student_Name, StringFormat='🎓 Sinh viên: {0}   ', TargetNullValue='🎓 Sinh viên: Toàn bộ lớp   '}" Foreground="#7B35BD" FontWeight="Bold" FontSize="12.5"/>
+                                            <TextBlock Text="{Binding SelectedSpecialistAssignment.Target_Level, StringFormat='🎯 CEFR: {0}   '}" Foreground="#58A700" FontWeight="ExtraBold" FontSize="12.5"/>
+                                            <TextBlock Text="{Binding SelectedSpecialistAssignment.Duration_Minutes, StringFormat='⏱ {0} phút   '}" Foreground="#CC7800" FontWeight="Bold" FontSize="12.5"/>
+                                            <TextBlock Text="{Binding SelectedSpecialistAssignment.Due_Date, StringFormat='📅 Hạn: {0}'}" Foreground="#777777" FontSize="12.5"/>
+                                        </WrapPanel>
+                                        <TextBlock Text="{Binding SelectedSpecialistAssignment.Reviewed_By, StringFormat='Đã thẩm định bởi: {0}'}" Foreground="#555555" FontSize="11.5" Margin="0,6,0,0"
+                                                   Visibility="{Binding SelectedSpecialistAssignment.Reviewed_By, Converter={StaticResource HasValueToVisibilityConverter}}"/>
+                                    </StackPanel>
+                                </Border>
+
+                                <Border Background="#FEF3F2" BorderBrush="#FDA29B" BorderThickness="1.5" CornerRadius="12" Padding="12" Margin="0,0,0,12"
+                                        Visibility="{Binding SelectedSpecialistAssignment.Rejection_Reason, Converter={StaticResource HasValueToVisibilityConverter}}">
+                                    <StackPanel>
+                                        <TextBlock Text="LÝ DO TỪ CHỐI HIỆN TẠI" Foreground="#B42318" FontWeight="ExtraBold" FontSize="11.5"/>
+                                        <TextBlock Text="{Binding SelectedSpecialistAssignment.Rejection_Reason}" Foreground="#7A271A" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                    </StackPanel>
+                                </Border>
+
+                                <Border Background="#FFFFFF" BorderBrush="#E5E5E5" BorderThickness="1.5" CornerRadius="12" Padding="12" Margin="0,0,0,12"
+                                        Visibility="{Binding SelectedSpecialistAssignment.Instructions, Converter={StaticResource HasValueToVisibilityConverter}}">
+                                    <StackPanel>
+                                        <TextBlock Text="HƯỚNG DẪN LÀM BÀI" Foreground="#1899D6" FontWeight="ExtraBold" FontSize="11.5"/>
+                                        <TextBlock Text="{Binding SelectedSpecialistAssignment.Instructions}" Foreground="#3C3C3C" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                    </StackPanel>
+                                </Border>
+
+                                <Border Background="#FFFFFF" BorderBrush="#E5E5E5" BorderThickness="1.5" CornerRadius="12" Padding="12" Margin="0,0,0,12"
+                                        Visibility="{Binding SelectedSpecialistAssignment.Content, Converter={StaticResource HasValueToVisibilityConverter}}">
+                                    <StackPanel>
+                                        <TextBlock Text="NỘI DUNG BÀI ĐỌC / SCRIPT NGHE" Foreground="#1899D6" FontWeight="ExtraBold" FontSize="11.5"/>
+                                        <TextBlock Text="{Binding SelectedSpecialistAssignment.Content}" Foreground="#3C3C3C" TextWrapping="Wrap" Margin="0,4,0,0" LineHeight="20"/>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Đề thi cấu trúc nhiều phần (AI Exam) -->
+                                <Border Background="#F0FAFF" BorderBrush="#84D8FF" BorderThickness="2" CornerRadius="14" Padding="14" Margin="0,0,0,12"
+                                        Visibility="{Binding SelectedSpecialistAssignment.Exam_Structure, Converter={StaticResource HasValueToVisibilityConverter}}">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding SelectedSpecialistAssignment.Exam_Structure.Exam_Title}" FontSize="15" FontWeight="ExtraBold" Foreground="#1899D6" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                                        <ItemsControl ItemsSource="{Binding SelectedSpecialistAssignment.Exam_Structure.Sections}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Border Background="#FFFFFF" BorderBrush="#E5E5E5" BorderThickness="1.5" CornerRadius="12" Padding="12" Margin="0,0,0,10">
+                                                        <StackPanel>
+                                                            <DockPanel>
+                                                                <TextBlock Text="{Binding Title}" FontWeight="ExtraBold" FontSize="14" Foreground="#3C3C3C" TextWrapping="Wrap"/>
+                                                                <TextBlock Text="{Binding Points, StringFormat='{}{0:F1}đ'}" Foreground="#58A700" FontWeight="ExtraBold" DockPanel.Dock="Right"/>
+                                                            </DockPanel>
+                                                            <TextBlock Text="{Binding Instructions}" Foreground="#777777" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,6"/>
+                                                            <Border Background="#F7F7F7" CornerRadius="8" Padding="8" Margin="0,0,0,8"
+                                                                    Visibility="{Binding Passage, Converter={StaticResource HasValueToVisibilityConverter}}">
+                                                                <TextBlock Text="{Binding Passage}" Foreground="#3C3C3C" FontSize="12" TextWrapping="Wrap"/>
+                                                            </Border>
+                                                            <ItemsControl ItemsSource="{Binding Questions}">
+                                                                <ItemsControl.ItemTemplate>
+                                                                    <DataTemplate>
+                                                                        <Border Background="#FAFAFA" BorderBrush="#EEEEEE" BorderThickness="1" CornerRadius="8" Padding="8" Margin="0,3">
+                                                                            <StackPanel>
+                                                                                <TextBlock Text="{Binding Question_Text, StringFormat='• {0}'}" FontWeight="SemiBold" Foreground="#3C3C3C" TextWrapping="Wrap"/>
+                                                                                <ItemsControl ItemsSource="{Binding Options}" Margin="10,4,0,2">
+                                                                                    <ItemsControl.ItemTemplate>
+                                                                                        <DataTemplate>
+                                                                                            <TextBlock Text="{Binding}" Foreground="#555555" FontSize="12" TextWrapping="Wrap"/>
+                                                                                        </DataTemplate>
+                                                                                    </ItemsControl.ItemTemplate>
+                                                                                </ItemsControl>
+                                                                                <TextBlock Text="{Binding Correct_Answer, StringFormat='Đáp án: {0}'}" Foreground="#58A700" FontWeight="ExtraBold" FontSize="11.5" Margin="0,2,0,0"/>
+                                                                            </StackPanel>
+                                                                        </Border>
+                                                                    </DataTemplate>
+                                                                </ItemsControl.ItemTemplate>
+                                                            </ItemsControl>
+                                                        </StackPanel>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Câu hỏi trắc nghiệm Reading / Listening -->
+                                <Border Background="#F7F7F7" BorderBrush="#E5E5E5" BorderThickness="1.5" CornerRadius="12" Padding="12" Margin="0,0,0,12"
+                                        Visibility="{Binding HasSpecialistQuizQuestions, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                    <StackPanel>
+                                        <TextBlock Text="CÂU HỎI TRẮC NGHIỆM" Foreground="#1899D6" FontWeight="ExtraBold" FontSize="12" Margin="0,0,0,6"/>
+                                        <ItemsControl ItemsSource="{Binding SpecialistQuizQuestions}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Border Background="#FFFFFF" BorderBrush="#E5E5E5" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,3">
+                                                        <StackPanel>
+                                                            <TextBlock Text="{Binding Question}" FontWeight="Bold" Foreground="#3C3C3C" TextWrapping="Wrap"/>
+                                                            <ItemsControl ItemsSource="{Binding Options}" Margin="8,4,0,2">
+                                                                <ItemsControl.ItemTemplate>
+                                                                    <DataTemplate>
+                                                                        <TextBlock Text="{Binding}" Foreground="#555555" FontSize="12" TextWrapping="Wrap"/>
+                                                                    </DataTemplate>
+                                                                </ItemsControl.ItemTemplate>
+                                                            </ItemsControl>
+                                                            <TextBlock Text="{Binding CorrectAnswer, StringFormat='Đáp án đúng: {0}'}" Foreground="#58A700" FontWeight="ExtraBold" FontSize="11.5"/>
+                                                        </StackPanel>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </StackPanel>
+                    </ScrollViewer>
+
+                    <Border Grid.Row="1" Background="#F7F7F7" BorderBrush="#E5E5E5" BorderThickness="2" CornerRadius="14" Padding="12" Margin="0,10,0,0"
+                            Visibility="{Binding HasSelectedSpecialistAssignment, Converter={StaticResource BooleanToVisibilityConverter}}">
+                        <StackPanel>
+                            <TextBlock Text="Lý do từ chối (bắt buộc nhập nếu chọn Từ chối):" Foreground="#B42318" FontWeight="Bold" FontSize="12" Margin="0,0,0,4"/>
+                            <TextBox Text="{Binding SpecialistRejectionReason, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" MinHeight="48" TextWrapping="Wrap" Margin="0,0,0,10"
+                                     ToolTip="Ví dụ: Đề quá khó so với trình độ CEFR mục tiêu của sinh viên, cần điều chỉnh câu hỏi..."/>
+                            <DockPanel LastChildFill="False">
+                                <Button Content="❌ TỪ CHỐI ĐỀ" Command="{Binding RejectAssignmentCommand}" Style="{StaticResource DuoDangerButton}" DockPanel.Dock="Left" Height="42" Padding="18,0"/>
+                                <Button Content="✅ ĐỒNG Ý GIAO CHO SINH VIÊN" Command="{Binding ApproveAssignmentCommand}" Style="{StaticResource DuoPrimaryButton}" DockPanel.Dock="Right" Height="42" Padding="18,0"/>
+                            </DockPanel>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- 2. TƯ VẤN CHO SINH VIÊN -->
+        <Grid Visibility="{Binding CurrentNavPage, Converter={StaticResource EqualityToVisibilityConverter}, ConverterParameter=SpecialistConsult}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="340"/>
+                <ColumnDefinition Width="14"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0" Style="{StaticResource DuoCardBorder}">
+                <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                        <TextBlock Text="Chọn sinh viên tư vấn" FontSize="17" FontWeight="ExtraBold" Foreground="#3C3C3C" VerticalAlignment="Center"/>
+                        <Button Content="↻" Command="{Binding RefreshF4Command}" Style="{StaticResource DuoOutlineButton}" DockPanel.Dock="Right" Padding="10,5"/>
+                    </DockPanel>
+                    <ListBox ItemsSource="{Binding StudentProgressList}" SelectedItem="{Binding SelectedProgressStudent}">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Border Background="#FFFFFF" BorderBrush="#E5E5E5" BorderThickness="2,2,2,4" CornerRadius="14" Padding="12">
+                                    <StackPanel>
+                                        <DockPanel>
+                                            <Border Background="#F0FBE8" CornerRadius="6" Padding="7,2" DockPanel.Dock="Right">
+                                                <TextBlock Text="{Binding Assessed_Cefr}" Foreground="#58A700" FontSize="11" FontWeight="ExtraBold"/>
+                                            </Border>
+                                            <TextBlock Text="{Binding User.Name}" FontWeight="ExtraBold" FontSize="14" Foreground="#3C3C3C"/>
+                                        </DockPanel>
+                                        <TextBlock Text="{Binding User.Email}" Foreground="#777777" FontSize="11" Margin="0,2,0,4"/>
+                                        <TextBlock Foreground="#1899D6" FontWeight="Bold" FontSize="11.5">
+                                            <Run Text="{Binding Learned_Cards, StringFormat='Thuộc: {0}/'}"/>
+                                            <Run Text="{Binding Total_Cards}"/>
+                                            <Run Text="{Binding Average_Score, StringFormat=' • TB: {0:F1}đ'}"/>
+                                        </TextBlock>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </Border>
+
+            <Border Grid.Column="2" Style="{StaticResource DuoCardBorder}">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <TextBlock Text="🎯 CHUYÊN GIA TƯ VẤN LỘ TRÌNH HỌC CHO SINH VIÊN" FontSize="18" FontWeight="ExtraBold" Foreground="#1899D6" Margin="0,0,0,8"/>
+
+                        <Border Background="#F0FAFF" BorderBrush="#84D8FF" BorderThickness="1.5" CornerRadius="12" Padding="10" Margin="0,0,0,10">
+                            <DockPanel>
+                                <Border Background="#F0FBE8" CornerRadius="8" Padding="8,4" DockPanel.Dock="Right" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding SelectedProgressStudent.Assessed_Cefr, StringFormat='CEFR: {0}', FallbackValue='CEFR: B1'}" Foreground="#58A700" FontWeight="ExtraBold" FontSize="12"/>
+                                </Border>
+                                <StackPanel>
+                                    <TextBlock Text="{Binding SelectedProgressStudent.User.Name, StringFormat='Sinh viên: {0}', FallbackValue='Chọn sinh viên ở danh sách bên trái'}" Foreground="#3C3C3C" FontWeight="ExtraBold" FontSize="14"/>
+                                    <TextBlock Text="{Binding SelectedProgressStudent.User.Email}" Foreground="#777777" FontSize="11.5"/>
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0"><TextBlock Text="CEFR hiện tại:" Foreground="#777777" FontWeight="Bold" FontSize="12" Margin="0,0,0,3"/><ComboBox ItemsSource="{Binding CefrLevels}" SelectedItem="{Binding ConsultCurrentLevel}"/></StackPanel>
+                            <StackPanel Grid.Column="2"><TextBlock Text="CEFR khuyến nghị:" Foreground="#777777" FontWeight="Bold" FontSize="12" Margin="0,0,0,3"/><ComboBox ItemsSource="{Binding CefrLevels}" SelectedItem="{Binding ConsultRecommendedLevel}"/></StackPanel>
+                        </Grid>
+
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <TextBlock Text="Điểm mạnh (cách nhau dấu phẩy):" Foreground="#777777" FontWeight="Bold" FontSize="12" Margin="0,0,0,3"/>
+                                <TextBox Text="{Binding ConsultStrengths, UpdateSourceTrigger=PropertyChanged}"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <TextBlock Text="Điểm cần cải thiện:" Foreground="#777777" FontWeight="Bold" FontSize="12" Margin="0,0,0,3"/>
+                                <TextBox Text="{Binding ConsultWeaknesses, UpdateSourceTrigger=PropertyChanged}"/>
+                            </StackPanel>
+                        </Grid>
+
+                        <TextBlock Text="Nhận xét &amp; Lời khuyên:" Foreground="#777777" FontWeight="Bold" FontSize="12" Margin="0,0,0,3"/>
+                        <TextBox Text="{Binding ConsultAdvice, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" MinHeight="64" TextWrapping="Wrap" Margin="0,0,0,8"/>
+
+                        <TextBlock Text="Kế hoạch học tập đề xuất:" Foreground="#777777" FontWeight="Bold" FontSize="12" Margin="0,0,0,3"/>
+                        <TextBox Text="{Binding ConsultStudyPlan, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" MinHeight="52" TextWrapping="Wrap" Margin="0,0,0,10"/>
+
+                        <Button Content="📩 GỬI TƯ VẤN CHO SINH VIÊN" Command="{Binding SendConsultationCommand}" Style="{StaticResource DuoPrimaryButton}" Height="42" Margin="0,0,0,16"/>
+
+                        <TextBlock Text="LỊCH SỬ TƯ VẤN" Foreground="#777777" FontWeight="ExtraBold" FontSize="12" Margin="0,0,0,6"/>
+                        <ItemsControl ItemsSource="{Binding Consultations}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Background="#F7F7F7" BorderBrush="#E5E5E5" BorderThickness="1.5" CornerRadius="12" Padding="12" Margin="0,0,0,8">
+                                        <StackPanel>
+                                            <DockPanel>
+                                                <TextBlock Text="{Binding Student_Name}" FontWeight="ExtraBold" Foreground="#1899D6" FontSize="14"/>
+                                                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                                                    <TextBlock Text="{Binding Expert_Name, StringFormat='({0})  '}" Foreground="#777777" FontSize="11.5"/>
+                                                    <TextBlock Text="{Binding Current_Level, StringFormat='{}{0} → '}" Foreground="#777777" FontWeight="Bold" FontSize="12"/>
+                                                    <TextBlock Text="{Binding Recommended_Level}" Foreground="#58A700" FontWeight="ExtraBold" FontSize="12"/>
+                                                </StackPanel>
+                                            </DockPanel>
+                                            <TextBlock Text="{Binding Advice}" Foreground="#3C3C3C" TextWrapping="Wrap" FontSize="12.5" Margin="0,4,0,4"/>
+                                            <TextBlock Text="{Binding StrengthsSummary, StringFormat='✅ Điểm mạnh: {0}'}" Foreground="#58A700" FontWeight="SemiBold" TextWrapping="Wrap" FontSize="11.5"
+                                                       Visibility="{Binding StrengthsSummary, Converter={StaticResource HasValueToVisibilityConverter}}"/>
+                                            <TextBlock Text="{Binding WeaknessesSummary, StringFormat='⚠ Cần cải thiện: {0}'}" Foreground="#CC7800" FontWeight="SemiBold" TextWrapping="Wrap" FontSize="11.5"
+                                                       Visibility="{Binding WeaknessesSummary, Converter={StaticResource HasValueToVisibilityConverter}}"/>
+                                            <TextBlock Text="{Binding Study_Plan, StringFormat='📅 Kế hoạch: {0}'}" Foreground="#7B35BD" TextWrapping="Wrap" FontSize="11.5" Margin="0,3,0,0"/>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>

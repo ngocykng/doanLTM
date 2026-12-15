@@ -108,6 +108,17 @@ public class MainViewModel : BaseViewModel
     private string _consultAdvice = "";
     private string _consultStudyPlan = "Luyện tập 30 phút mỗi ngày với Flashcard 3D và bài tập Reading/Listening.";
 
+    // Chuyên gia (specialist): thẩm định bài kiểm tra giảng viên giao
+    private readonly List<ApiAssignment> _allSpecialistAssignments = new();
+    private ApiAssignment? _selectedSpecialistAssignment;
+    private string _selectedSpecialistFilter = "Tất cả";
+    private string _specialistRejectionReason = "";
+
+    // Admin: hoạt động của tất cả vai trò (sinh viên, giảng viên, chuyên gia)
+    private readonly List<RoleActivityItem> _allRoleActivities = new();
+    private string _selectedRoleActivityFilter = "Tất cả";
+    private string _roleActivitySummary = "Chưa có hoạt động nào.";
+
     // Điều hướng Duolingo Shell & Gamification thật
     private string _currentNavPage = "LearningPath";
     private readonly Dictionary<string, int> _masteredByTopic = new();
@@ -137,7 +148,7 @@ public class MainViewModel : BaseViewModel
         Curriculum = new ObservableCollection<ApiTopic>();
         CefrLevels = new ObservableCollection<string> { "A1", "A2", "B1", "B2", "C1", "C2" };
         Skills = new ObservableCollection<string> { "reading", "listening" };
-        Roles = new ObservableCollection<string> { "student", "expert" };
+        Roles = new ObservableCollection<string> { "student", "expert", "specialist" };
         UserStatuses = new ObservableCollection<string> { "active", "suspended" };
 
         StudentsList = new ObservableCollection<AuthUser>();
@@ -148,8 +159,14 @@ public class MainViewModel : BaseViewModel
         StudentQuizQuestions = new ObservableCollection<SkillQuizQuestionItem>();
         Consultations = new ObservableCollection<ApiConsultation>();
         StudentProgressList = new ObservableCollection<ApiStudentProgressItem>();
+        FilteredSpecialistAssignments = new ObservableCollection<ApiAssignment>();
+        SpecialistQuizQuestions = new ObservableCollection<SkillQuizQuestionItem>();
+        FilteredRoleActivities = new ObservableCollection<RoleActivityItem>();
+        FeatureToggles = new ObservableCollection<FeatureToggleItem>();
 
-        SendConsultationCommand = new RelayCommand(_ => _ = SendConsultationAsync(), _ => IsRole("expert") && SelectedProgressStudent?.User is not null);
+        SendConsultationCommand = new RelayCommand(_ => _ = SendConsultationAsync(), _ => (IsRole("expert") || IsRole("specialist")) && SelectedProgressStudent?.User is not null);
+        ApproveAssignmentCommand = new RelayCommand(_ => _ = ReviewSpecialistAssignmentAsync("approved"), _ => IsRole("specialist") && SelectedSpecialistAssignment is not null);
+        RejectAssignmentCommand = new RelayCommand(_ => _ = ReviewSpecialistAssignmentAsync("rejected"), _ => IsRole("specialist") && SelectedSpecialistAssignment is not null);
         OpenConsultationForStudentCommand = new RelayCommand(p =>
         {
             if (p is ApiStudentProgressItem item) SelectedProgressStudent = item;
@@ -241,6 +258,7 @@ public class MainViewModel : BaseViewModel
         RefreshAdminCommand = new RelayCommand(_ => _ = LoadAdminAsync(), _ => IsRole("admin"));
         SyncMysqlCommand = new RelayCommand(_ => _ = SyncMysqlAsync(), _ => IsRole("admin"));
         SaveUserCommand = new RelayCommand(_ => _ = SaveUserAsync(), _ => IsRole("admin") && SelectedUser is not null);
+        ToggleFeatureCommand = new RelayCommand(p => { if (p is FeatureToggleItem item) _ = ToggleFeatureAsync(item); }, p => IsRole("admin") && p is FeatureToggleItem);
         AddCurriculumCommand = new RelayCommand(_ => _ = AddCurriculumAsync(), _ => IsRole("admin") && !string.IsNullOrWhiteSpace(CurriculumName));
         DeleteCurriculumCommand = new RelayCommand(_ => _ = DeleteCurriculumAsync(), _ => IsRole("admin") && SelectedCurriculum?.Is_Dau_Curriculum == true);
     }
@@ -266,6 +284,60 @@ public class MainViewModel : BaseViewModel
     public ObservableCollection<SkillQuizQuestionItem> StudentQuizQuestions { get; }
     public ObservableCollection<ApiConsultation> Consultations { get; }
     public ObservableCollection<ApiStudentProgressItem> StudentProgressList { get; }
+    public ObservableCollection<ApiAssignment> FilteredSpecialistAssignments { get; }
+    public ObservableCollection<SkillQuizQuestionItem> SpecialistQuizQuestions { get; }
+    public ObservableCollection<RoleActivityItem> FilteredRoleActivities { get; }
+    public ObservableCollection<FeatureToggleItem> FeatureToggles { get; }
+    public ICommand ToggleFeatureCommand { get; }
+    public IReadOnlyList<string> RoleActivityFilterOptions { get; } = new[]
+    {
+        "Tất cả", "Sinh viên", "Giảng viên", "Chuyên gia"
+    };
+    public string SelectedRoleActivityFilter
+    {
+        get => _selectedRoleActivityFilter;
+        set
+        {
+            if (SetField(ref _selectedRoleActivityFilter, value))
+                ApplyRoleActivityFilter();
+        }
+    }
+    public string RoleActivitySummary { get => _roleActivitySummary; private set => SetField(ref _roleActivitySummary, value); }
+    public IReadOnlyList<string> SpecialistFilterOptions { get; } = new[]
+    {
+        "Tất cả", "Chờ chuyên gia duyệt", "Đã đồng ý", "Đã từ chối"
+    };
+
+    public string SelectedSpecialistFilter
+    {
+        get => _selectedSpecialistFilter;
+        set
+        {
+            if (SetField(ref _selectedSpecialistFilter, value))
+                ApplySpecialistFilter();
+        }
+    }
+
+    public ApiAssignment? SelectedSpecialistAssignment
+    {
+        get => _selectedSpecialistAssignment;
+        set
+        {
+            if (SetField(ref _selectedSpecialistAssignment, value))
+            {
+                SpecialistRejectionReason = value?.Rejection_Reason ?? string.Empty;
+                LoadSpecialistQuizQuestions(value);
+                OnPropertyChanged(nameof(HasSelectedSpecialistAssignment));
+                RaiseCommandStates();
+            }
+        }
+    }
+
+    public bool HasSelectedSpecialistAssignment => SelectedSpecialistAssignment is not null;
+    public bool HasSpecialistQuizQuestions => SpecialistQuizQuestions.Count > 0;
+    public string SpecialistRejectionReason { get => _specialistRejectionReason; set => SetField(ref _specialistRejectionReason, value); }
+    public ICommand ApproveAssignmentCommand { get; }
+    public ICommand RejectAssignmentCommand { get; }
 
     public ApiStudentProgressItem? SelectedProgressStudent
     {
@@ -315,7 +387,7 @@ public class MainViewModel : BaseViewModel
     public ICommand OpenPathTopicCommand { get; }
 
     public ApiStats AdminStats { get; private set; } = new();
-    public AuthUser? CurrentUser { get => _currentUser; set { if (SetField(ref _currentUser, value)) { RaiseCommandStates(); OnPropertyChanged(nameof(IsStudent)); OnPropertyChanged(nameof(IsExpert)); OnPropertyChanged(nameof(IsAdmin)); OnPropertyChanged(nameof(IsAssessmentUser)); } } }
+    public AuthUser? CurrentUser { get => _currentUser; set { if (SetField(ref _currentUser, value)) { RaiseCommandStates(); OnPropertyChanged(nameof(IsStudent)); OnPropertyChanged(nameof(IsExpert)); OnPropertyChanged(nameof(IsSpecialist)); OnPropertyChanged(nameof(IsAdmin)); OnPropertyChanged(nameof(IsAssessmentUser)); } } }
     public string RegisterName { get => _registerName; set => SetField(ref _registerName, value); }
     public bool IsRegistering { get => _isRegistering; set => SetField(ref _isRegistering, value); }
     public int ActiveTabIndex { get => _activeTabIndex; set => SetField(ref _activeTabIndex, value); }
@@ -330,8 +402,9 @@ public class MainViewModel : BaseViewModel
         }
     }
     public bool IsExpert => IsRole("expert");
+    public bool IsSpecialist => IsRole("specialist");
     public bool IsAdmin => IsRole("admin");
-    public bool IsAssessmentUser => IsStudent || IsExpert;
+    public bool IsAssessmentUser => IsStudent || IsExpert || IsSpecialist;
     public ApiAssignment? SelectedAssignment
     {
         get => _selectedAssignment;
@@ -512,7 +585,7 @@ public class MainViewModel : BaseViewModel
         {
             if (!SetField(ref _isLoggedIn, value)) return;
             OnPropertyChanged(nameof(IsLoggedOut));
-            OnPropertyChanged(nameof(IsStudent)); OnPropertyChanged(nameof(IsExpert)); OnPropertyChanged(nameof(IsAdmin)); OnPropertyChanged(nameof(IsAssessmentUser));
+            OnPropertyChanged(nameof(IsStudent)); OnPropertyChanged(nameof(IsExpert)); OnPropertyChanged(nameof(IsSpecialist)); OnPropertyChanged(nameof(IsAdmin)); OnPropertyChanged(nameof(IsAssessmentUser));
             RaiseCommandStates();
         }
     }
@@ -701,8 +774,8 @@ public class MainViewModel : BaseViewModel
 
             CurrentUser = result.User;
             IsLoggedIn = true;
-            ActiveTabIndex = IsAdmin ? 2 : IsExpert ? 1 : 0;
-            CurrentNavPage = IsAdmin ? "AdminDashboard" : IsExpert ? "ExpertGenerate" : "LearningPath";
+            ActiveTabIndex = IsAdmin ? 2 : (IsExpert || IsSpecialist) ? 1 : 0;
+            CurrentNavPage = IsAdmin ? "AdminDashboard" : IsExpert ? "ExpertGenerate" : IsSpecialist ? "SpecialistApprovals" : "LearningPath";
             IsRegistering = false;
             RegisterName = string.Empty;
             Password = string.Empty;
@@ -715,9 +788,9 @@ public class MainViewModel : BaseViewModel
             {
                 await RunBusyAsync("Đang tải dữ liệu quản trị qua TCP...", LoadAdminAsync);
             }
-            else if (IsExpert)
+            else if (IsExpert || IsSpecialist)
             {
-                await RunBusyAsync("Đang tải dữ liệu sinh viên qua TCP...", LoadF4Async);
+                await RunBusyAsync("Đang tải dữ liệu qua TCP...", LoadF4Async);
             }
         }
         catch
@@ -969,10 +1042,10 @@ public class MainViewModel : BaseViewModel
         {
             RefreshF4Command, CreateAssignmentCommand, UpdateAssignmentCommand, DeleteAssignmentCommand,
             EditAssignmentCommand, ClearAssignmentFormCommand, SubmitWorkCommand, GradeWorkCommand,
-            RefreshAdminCommand, SyncMysqlCommand, SaveUserCommand, AddCurriculumCommand, DeleteCurriculumCommand,
+            RefreshAdminCommand, SyncMysqlCommand, SaveUserCommand, ToggleFeatureCommand, AddCurriculumCommand, DeleteCurriculumCommand,
             GenerateExamCommand, SaveExamDraftCommand, PublishExamCommand, PublishSelectedAssignmentCommand,
             ToggleShowAnswersCommand, StartExamCommand, SubmitExamCommand, CancelExamCommand,
-            SendConsultationCommand, GenerateSkillAssignmentCommand
+            SendConsultationCommand, GenerateSkillAssignmentCommand, ApproveAssignmentCommand, RejectAssignmentCommand
         })
         {
             if (command is RelayCommand relay) relay.RaiseCanExecuteChanged();
@@ -995,8 +1068,8 @@ public class MainViewModel : BaseViewModel
             {
                 var usersTask = _apiClient.GetUsersAsync();
                 var progressTask = _apiClient.GetStudentsProgressAsync();
-                var assignmentsTask = _apiClient.GetExpertAssignmentsAsync(CurrentUser?.Id);
-                var submissionsTask = _apiClient.GetExpertSubmissionsAsync();
+                var assignmentsTask = SafeLoadListAsync(() => _apiClient.GetExpertAssignmentsAsync(CurrentUser?.Id));
+                var submissionsTask = SafeLoadListAsync(() => _apiClient.GetExpertSubmissionsAsync());
                 await Task.WhenAll(usersTask, progressTask, assignmentsTask, submissionsTask);
 
                 foreach (var assignment in await assignmentsTask)
@@ -1025,11 +1098,30 @@ public class MainViewModel : BaseViewModel
                 StatusMessage = $"Đã tải {StudentsList.Count} sinh viên, {StudentProgressList.Count} hồ sơ tiến độ, {Assignments.Count} bài tập và {Submissions.Count} bài nộp qua TCP.";
                 RaiseCommandStates();
             }
+            else if (IsRole("specialist"))
+            {
+                var assignmentsTask = SafeLoadListAsync(() => _apiClient.GetSpecialistAssignmentsAsync());
+                var progressTask = _apiClient.GetStudentsProgressAsync();
+                await Task.WhenAll(assignmentsTask, progressTask);
+
+                _allSpecialistAssignments.Clear();
+                _allSpecialistAssignments.AddRange(await assignmentsTask);
+                ApplySpecialistFilter();
+
+                var previousStudentId = SelectedProgressStudent?.User?.Id;
+                foreach (var progress in await progressTask)
+                    StudentProgressList.Add(progress);
+                SelectedProgressStudent = StudentProgressList.FirstOrDefault(item => item.User?.Id == previousStudentId)
+                    ?? StudentProgressList.FirstOrDefault();
+
+                StatusMessage = $"Đã tải {_allSpecialistAssignments.Count} bài kiểm tra cần thẩm định và {StudentProgressList.Count} hồ sơ sinh viên qua TCP.";
+                RaiseCommandStates();
+            }
             else if (IsRole("student"))
             {
-                var assignmentsTask = _apiClient.GetStudentAssignmentsAsync();
-                var submissionsTask = _apiClient.GetStudentSubmissionsAsync(CurrentUser?.Id);
-                var consultationsTask = _apiClient.GetStudentConsultationsAsync();
+                var assignmentsTask = SafeLoadListAsync(() => _apiClient.GetStudentAssignmentsAsync());
+                var submissionsTask = SafeLoadListAsync(() => _apiClient.GetStudentSubmissionsAsync(CurrentUser?.Id));
+                var consultationsTask = SafeLoadListAsync(() => _apiClient.GetStudentConsultationsAsync());
                 await Task.WhenAll(assignmentsTask, submissionsTask, consultationsTask);
 
                 foreach (var item in assignmentsTask.Result) Assignments.Add(item);
@@ -1447,10 +1539,86 @@ public class MainViewModel : BaseViewModel
         }
     }
 
+    private void ApplySpecialistFilter()
+    {
+        var previousId = SelectedSpecialistAssignment?.Id;
+        var filtered = SelectedSpecialistFilter switch
+        {
+            "Chờ chuyên gia duyệt" => _allSpecialistAssignments.Where(a => string.Equals(a.Approval_Status, "pending", StringComparison.OrdinalIgnoreCase)).ToList(),
+            "Đã đồng ý" => _allSpecialistAssignments.Where(a => string.Equals(a.Approval_Status, "approved", StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(a.Approval_Status)).ToList(),
+            "Đã từ chối" => _allSpecialistAssignments.Where(a => string.Equals(a.Approval_Status, "rejected", StringComparison.OrdinalIgnoreCase)).ToList(),
+            _ => _allSpecialistAssignments.ToList()
+        };
+
+        FilteredSpecialistAssignments.Clear();
+        foreach (var item in filtered)
+            FilteredSpecialistAssignments.Add(item);
+
+        SelectedSpecialistAssignment = FilteredSpecialistAssignments.FirstOrDefault(a => a.Id == previousId)
+            ?? FilteredSpecialistAssignments.FirstOrDefault();
+    }
+
+    private void LoadSpecialistQuizQuestions(ApiAssignment? assignment)
+    {
+        SpecialistQuizQuestions.Clear();
+        if (assignment is not null && !string.IsNullOrWhiteSpace(assignment.Reading_Quiz))
+        {
+            try
+            {
+                var opts = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+                var items = JsonSerializer.Deserialize<List<ApiReadingQuizQuestion>>(assignment.Reading_Quiz, opts);
+                if (items is not null)
+                {
+                    foreach (var q in items)
+                        SpecialistQuizQuestions.Add(new SkillQuizQuestionItem(q));
+                }
+            }
+            catch { }
+        }
+        OnPropertyChanged(nameof(HasSpecialistQuizQuestions));
+    }
+
+    private async Task ReviewSpecialistAssignmentAsync(string decision)
+    {
+        if (!IsRole("specialist") || SelectedSpecialistAssignment is null) return;
+        var reason = SpecialistRejectionReason?.Trim();
+        if (decision == "rejected" && string.IsNullOrWhiteSpace(reason))
+        {
+            StatusMessage = "Vui lòng nhập lý do từ chối bài kiểm tra.";
+            MessageBox.Show("Bạn phải nhập lý do từ chối trước khi bấm Từ chối đề.", "Thiếu lý do từ chối", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        var target = SelectedSpecialistAssignment;
+        try
+        {
+            ApiAssignment? updated = null;
+            await RunBusyAsync(decision == "approved" ? "Đang phê duyệt bài kiểm tra..." : "Đang gửi quyết định từ chối...", async () =>
+            {
+                updated = await _apiClient.ReviewAssignmentApprovalAsync(target.Id, decision, decision == "rejected" ? reason : null);
+            });
+            if (updated is not null)
+            {
+                await LoadF4Async();
+                SelectedSpecialistAssignment = FilteredSpecialistAssignments.FirstOrDefault(a => a.Id == updated.Id)
+                    ?? FilteredSpecialistAssignments.FirstOrDefault();
+                StatusMessage = decision == "approved"
+                    ? $"Đã đồng ý bài kiểm tra «{updated.Title}» để giao cho sinh viên."
+                    : $"Đã từ chối bài kiểm tra «{updated.Title}» kèm lý do.";
+            }
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = ex is TcpRequestException
+                ? $"Server từ chối thao tác: {ex.Message}"
+                : $"Không cập nhật được trạng thái duyệt qua TCP: {ex.Message}";
+        }
+    }
+
     private async Task LoadExpertConsultationsAsync(string? studentId)
     {
         Consultations.Clear();
-        if (!IsRole("expert") || string.IsNullOrWhiteSpace(studentId)) return;
+        if ((!IsRole("expert") && !IsRole("specialist")) || string.IsNullOrWhiteSpace(studentId)) return;
         try
         {
             var consultations = await _apiClient.GetExpertConsultationsAsync(studentId);
@@ -1474,6 +1642,12 @@ public class MainViewModel : BaseViewModel
         return items.Count > 0 ? items : new List<string> { fallback };
     }
 
+    private static async Task<List<T>> SafeLoadListAsync<T>(Func<Task<List<T>>> loader)
+    {
+        try { return await loader(); }
+        catch (TcpRequestException) { return new List<T>(); }
+    }
+
     private async Task LoadAdminAsync()
     {
         var usersLoaded = false;
@@ -1481,7 +1655,8 @@ public class MainViewModel : BaseViewModel
         {
             var usersTask = _apiClient.GetUsersAsync();
             var statsTask = _apiClient.GetAdminStatsAsync();
-            var logsTask = _apiClient.GetApiLogsAsync();
+            var activitiesTask = _apiClient.GetAdminRoleActivitiesAsync();
+            var featuresTask = _apiClient.GetAdminFeaturesAsync();
             var curriculumTask = _apiClient.GetCurriculumAsync();
 
             var users = await usersTask;
@@ -1489,15 +1664,21 @@ public class MainViewModel : BaseViewModel
             foreach (var user in users) Users.Add(user);
             usersLoaded = true;
 
-            await Task.WhenAll(statsTask, logsTask, curriculumTask);
+            await Task.WhenAll(statsTask, activitiesTask, featuresTask, curriculumTask);
             AdminStats = await statsTask;
             OnPropertyChanged(nameof(AdminStats));
-            AdminSummary = $"Sinh viên: {AdminStats.Total_Students} | Chuyên gia: {AdminStats.Total_Experts} | Chủ đề: {AdminStats.Total_Topics} | Thẻ: {AdminStats.Total_Cards} | Bài tập: {AdminStats.Total_Assignments} | Bài nộp: {AdminStats.Total_Submissions} | Giao dịch: {AdminStats.Total_Api_Calls}";
-            ApiLogs.Clear();
-            foreach (var log in await logsTask) ApiLogs.Add(log);
+            AdminSummary = $"Sinh viên: {AdminStats.Total_Students} | Giảng viên: {AdminStats.Total_Experts} | Chuyên gia: {AdminStats.Total_Specialists} | Chủ đề: {AdminStats.Total_Topics} | Thẻ: {AdminStats.Total_Cards} | Bài tập: {AdminStats.Total_Assignments} | Bài nộp: {AdminStats.Total_Submissions}";
+
+            _allRoleActivities.Clear();
+            _allRoleActivities.AddRange(await activitiesTask);
+            ApplyRoleActivityFilter();
+
+            FeatureToggles.Clear();
+            foreach (var f in await featuresTask) FeatureToggles.Add(f);
+
             Curriculum.Clear();
             foreach (var topic in await curriculumTask) Curriculum.Add(topic);
-            StatusMessage = $"Đã tải người dùng, thống kê, log và {Curriculum.Count} chủ đề học qua TCP.";
+            StatusMessage = $"Đã tải người dùng, {FeatureToggles.Count} chức năng, {_allRoleActivities.Count} hoạt động vai trò và {Curriculum.Count} chủ đề học qua TCP.";
         }
         catch (Exception ex) when (ex is IOException or SocketException or JsonException or OperationCanceledException)
         {
@@ -1505,6 +1686,45 @@ public class MainViewModel : BaseViewModel
                 ? $"Danh sách người dùng đã tải, nhưng một phần dữ liệu quản trị bị lỗi: {ex.Message}"
                 : $"Không tải được danh sách người dùng qua TCP: {ex.Message}";
         }
+    }
+
+    private async Task ToggleFeatureAsync(FeatureToggleItem item)
+    {
+        try
+        {
+            var nextState = !item.Is_Enabled;
+            var updatedList = await _apiClient.ToggleAdminFeatureAsync(item.Key, nextState);
+            FeatureToggles.Clear();
+            foreach (var feature in updatedList)
+                FeatureToggles.Add(feature);
+            StatusMessage = nextState
+                ? $"Đã BẬT chức năng «{item.Name}»."
+                : $"Đã TẮT chức năng «{item.Name}».";
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Không cập nhật được trạng thái chức năng: {ex.Message}";
+        }
+    }
+
+    private void ApplyRoleActivityFilter()
+    {
+        var filtered = SelectedRoleActivityFilter switch
+        {
+            "Sinh viên" => _allRoleActivities.Where(a => string.Equals(a.Role, "student", StringComparison.OrdinalIgnoreCase)).ToList(),
+            "Giảng viên" => _allRoleActivities.Where(a => string.Equals(a.Role, "expert", StringComparison.OrdinalIgnoreCase)).ToList(),
+            "Chuyên gia" => _allRoleActivities.Where(a => string.Equals(a.Role, "specialist", StringComparison.OrdinalIgnoreCase)).ToList(),
+            _ => _allRoleActivities.ToList()
+        };
+
+        FilteredRoleActivities.Clear();
+        foreach (var item in filtered)
+            FilteredRoleActivities.Add(item);
+
+        var studentCount = _allRoleActivities.Count(a => string.Equals(a.Role, "student", StringComparison.OrdinalIgnoreCase));
+        var expertCount = _allRoleActivities.Count(a => string.Equals(a.Role, "expert", StringComparison.OrdinalIgnoreCase));
+        var specialistCount = _allRoleActivities.Count(a => string.Equals(a.Role, "specialist", StringComparison.OrdinalIgnoreCase));
+        RoleActivitySummary = $"Hiển thị {FilteredRoleActivities.Count}/{_allRoleActivities.Count} hoạt động (Sinh viên: {studentCount} • Giảng viên: {expertCount} • Chuyên gia: {specialistCount})";
     }
 
     private async Task SaveUserAsync()
@@ -1657,7 +1877,7 @@ public class MainViewModel : BaseViewModel
             {
                 await LoadF4Async();
                 GeneratedExam = null;
-                StatusMessage = status == "published" ? "Đã giao đề thi cho sinh viên." : "Đã lưu bản nháp đề thi.";
+                StatusMessage = status == "published" ? "Đã gửi đề thi cho chuyên gia thẩm định." : "Đã lưu bản nháp đề thi.";
             }
             else StatusMessage = "Lưu đề thi thất bại.";
         }
@@ -1672,7 +1892,7 @@ public class MainViewModel : BaseViewModel
             if (await _apiClient.PublishAssignmentAsync(SelectedAssignment.Id))
             {
                 await LoadF4Async();
-                StatusMessage = "Đã giao đề thi cho sinh viên thành công.";
+                StatusMessage = "Đã gửi đề thi cho chuyên gia thẩm định thành công.";
             }
             else StatusMessage = "Giao đề thất bại.";
         }

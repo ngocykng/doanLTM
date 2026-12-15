@@ -180,6 +180,24 @@ public sealed class TcpApplicationClient
             ?? throw new JsonException("TCP server không trả về danh sách đề/bài tập của giảng viên.");
     }
 
+    public async Task<List<ApiAssignment>> GetSpecialistAssignmentsAsync()
+    {
+        var packet = await _tcpClient.SendAsync("specialist.assignments.list", new { }, CurrentToken);
+        return JsonSerializer.Deserialize<AssignmentsResponse>(packet.GetRawText(), JsonOptions)?.Assignments
+            ?? throw new JsonException("TCP server không trả về danh sách bài kiểm tra cần thẩm định.");
+    }
+
+    public async Task<ApiAssignment?> ReviewAssignmentApprovalAsync(string assignmentId, string decision, string? rejectionReason)
+    {
+        var packet = await _tcpClient.SendAsync("specialist.assignment.review", new
+        {
+            assignment_id = assignmentId,
+            decision,
+            rejection_reason = rejectionReason
+        }, CurrentToken);
+        return JsonSerializer.Deserialize<AssignmentDetailResponse>(packet.GetRawText(), JsonOptions)?.Assignment;
+    }
+
     public async Task<bool> CreateAssignmentAsync(string title, string skill, string level, int durationMinutes, string contentText, string instructions, string dueDate, double maxScore = 10.0, string? readingQuiz = null, string? referenceMediaUrl = null, List<string>? topicNames = null)
     {
         await _tcpClient.SendAsync("expert.assignment.create", new
@@ -358,6 +376,27 @@ public sealed class TcpApplicationClient
         var packet = await _tcpClient.SendAsync("admin.logs.list", new { }, CurrentToken);
         return JsonSerializer.Deserialize<LogsResponse>(packet.GetRawText(), JsonOptions)?.Logs
             ?? throw new JsonException("TCP server không trả về log hợp lệ.");
+    }
+
+    public async Task<List<RoleActivityItem>> GetAdminRoleActivitiesAsync()
+    {
+        var packet = await _tcpClient.SendAsync("admin.role-activities.list", new { }, CurrentToken);
+        return JsonSerializer.Deserialize<RoleActivitiesResponse>(packet.GetRawText(), JsonOptions)?.Activities
+            ?? throw new JsonException("TCP server không trả về danh sách hoạt động các vai trò.");
+    }
+
+    public async Task<List<FeatureToggleItem>> GetAdminFeaturesAsync()
+    {
+        var packet = await _tcpClient.SendAsync("admin.features.list", new { }, CurrentToken);
+        return JsonSerializer.Deserialize<FeaturesResponse>(packet.GetRawText(), JsonOptions)?.Features
+            ?? throw new JsonException("TCP server không trả về danh sách chức năng.");
+    }
+
+    public async Task<List<FeatureToggleItem>> ToggleAdminFeatureAsync(string key, bool isEnabled)
+    {
+        var packet = await _tcpClient.SendAsync("admin.feature.toggle", new { key, is_enabled = isEnabled }, CurrentToken);
+        return JsonSerializer.Deserialize<FeaturesResponse>(packet.GetRawText(), JsonOptions)?.Features
+            ?? throw new JsonException("TCP server không trả về danh sách chức năng sau khi cập nhật.");
     }
 
     public async Task<ServerMonitorResponse> GetServerMonitorAsync()

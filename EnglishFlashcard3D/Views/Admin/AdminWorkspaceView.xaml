@@ -19,7 +19,7 @@
                 </DockPanel>
             </Border>
 
-            <GroupBox Header="Người dùng và phân quyền · sửa Role/Status rồi lưu" Margin="0,0,0,14">
+            <GroupBox Header="Người dùng và phân quyền · sửa Role (student / expert / specialist) hoặc Status rồi lưu" Margin="0,0,0,14">
                 <DockPanel>
                     <Button Content="💾 LƯU VAI TRÒ / TRẠNG THÁI" Command="{Binding SaveUserCommand}" Style="{StaticResource DuoPrimaryButton}" DockPanel.Dock="Bottom" HorizontalAlignment="Left" Margin="0,10,0,0"/>
                     <DataGrid ItemsSource="{Binding Users}" SelectedItem="{Binding SelectedUser}" AutoGenerateColumns="False" CanUserAddRows="False" MinHeight="180" Background="#FFFFFF" Foreground="#3C3C3C" BorderBrush="#E5E5E5">
@@ -31,6 +31,49 @@
                         </DataGrid.Columns>
                     </DataGrid>
                 </DockPanel>
+            </GroupBox>
+
+            <GroupBox Header="Quản lý bật / tắt chức năng hệ thống" Margin="0,0,0,14">
+                <DataGrid ItemsSource="{Binding FeatureToggles}" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False"
+                          MinHeight="180" Background="#FFFFFF" Foreground="#3C3C3C" BorderBrush="#E5E5E5"
+                          RowBackground="#FFFFFF" AlternatingRowBackground="#F7F9FC">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="Chức năng" Binding="{Binding Name}" Width="210"/>
+                        <DataGridTextColumn Header="Phạm vi" Binding="{Binding Role_Scope}" Width="140"/>
+                        <DataGridTextColumn Header="Mô tả" Binding="{Binding Description}" Width="*">
+                            <DataGridTextColumn.ElementStyle>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="TextWrapping" Value="Wrap"/>
+                                </Style>
+                            </DataGridTextColumn.ElementStyle>
+                        </DataGridTextColumn>
+                        <DataGridTemplateColumn Header="Trạng thái" Width="105">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <Border Background="{Binding StatusBackground}" CornerRadius="6" Padding="8,3" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding StatusLabel}" Foreground="{Binding StatusForeground}" FontWeight="ExtraBold" FontSize="11"/>
+                                    </Border>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+                        <DataGridTemplateColumn Header="Thao tác" Width="125">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <Button Content="{Binding ToggleButtonText}"
+                                            Command="{Binding DataContext.ToggleFeatureCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                                            CommandParameter="{Binding}"
+                                            Background="{Binding ToggleButtonBackground}"
+                                            Foreground="#FFFFFF"
+                                            FontWeight="Bold"
+                                            FontSize="11.5"
+                                            Padding="10,4"
+                                            BorderThickness="0"
+                                            Cursor="Hand"/>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+                    </DataGrid.Columns>
+                </DataGrid>
             </GroupBox>
 
             <GroupBox Header="Chương trình học" Margin="0,0,0,14">
@@ -63,16 +106,40 @@
                 </DockPanel>
             </GroupBox>
 
-            <GroupBox Header="API Logs">
-                <DataGrid ItemsSource="{Binding ApiLogs}" AutoGenerateColumns="False" IsReadOnly="True" MinHeight="180" Background="#FFFFFF" Foreground="#3C3C3C" BorderBrush="#E5E5E5">
-                    <DataGrid.Columns>
-                        <DataGridTextColumn Header="Thời điểm" Binding="{Binding Timestamp}" Width="2*"/>
-                        <DataGridTextColumn Header="Method" Binding="{Binding Method}" Width="*"/>
-                        <DataGridTextColumn Header="Endpoint" Binding="{Binding Endpoint}" Width="2*"/>
-                        <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="*"/>
-                        <DataGridTextColumn Header="ms" Binding="{Binding Duration_Ms}" Width="*"/>
-                    </DataGrid.Columns>
-                </DataGrid>
+            <GroupBox Header="Hoạt động của tất cả vai trò (Sinh viên, Chuyên gia, Giảng viên)">
+                <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" Margin="0,4,0,8">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="Lọc vai trò:" Foreground="#344054" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <ComboBox ItemsSource="{Binding RoleActivityFilterOptions}" SelectedItem="{Binding SelectedRoleActivityFilter}" Width="140"/>
+                        </StackPanel>
+                        <TextBlock Text="{Binding RoleActivitySummary}" DockPanel.Dock="Right" Foreground="#667085" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center"/>
+                    </DockPanel>
+                    <DataGrid ItemsSource="{Binding FilteredRoleActivities}" AutoGenerateColumns="False" IsReadOnly="True" MinHeight="220" MaxHeight="360" Background="#FFFFFF" Foreground="#3C3C3C" BorderBrush="#E5E5E5" RowBackground="#FFFFFF" AlternatingRowBackground="#F7F9FC">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Thời gian" Binding="{Binding DisplayTimestamp}" Width="140"/>
+                            <DataGridTemplateColumn Header="Vai trò" Width="105">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <Border Background="{Binding RoleBadgeBackground}" CornerRadius="6" Padding="7,2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding Role_Label}" Foreground="{Binding RoleBadgeForeground}" FontWeight="ExtraBold" FontSize="11"/>
+                                        </Border>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTextColumn Header="Người thực hiện" Binding="{Binding Actor_Name}" Width="140"/>
+                            <DataGridTextColumn Header="Hoạt động" Binding="{Binding Action_Type}" Width="145"/>
+                            <DataGridTextColumn Header="Mục tiêu" Binding="{Binding Target_Name}" Width="170"/>
+                            <DataGridTextColumn Header="Chi tiết" Binding="{Binding Description}" Width="*">
+                                <DataGridTextColumn.ElementStyle>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="TextWrapping" Value="Wrap"/>
+                                    </Style>
+                                </DataGridTextColumn.ElementStyle>
+                            </DataGridTextColumn>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
             </GroupBox>
         </StackPanel>
     </ScrollViewer>
